@@ -242,8 +242,12 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   })).status, 200);
   const second = await request('/api/login', { method: 'POST', body: { email: emails[1], password: credentials.password } });
   assert.equal(second.status, 200);
-  assert.deepEqual((await request('/api/preferences', { cookie: first.cookie })).json, { colorPalette: 'forest', textSize: 'normal', largeText: false });
-  assert.deepEqual((await request('/api/preferences', { cookie: second.cookie })).json, { colorPalette: 'forest', textSize: 'normal', largeText: false });
+  const defaultPreferences = {
+    colorPalette: 'forest', textSize: 'normal', largeText: false,
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+  };
+  assert.deepEqual((await request('/api/preferences', { cookie: first.cookie })).json, defaultPreferences);
+  assert.deepEqual((await request('/api/preferences', { cookie: second.cookie })).json, defaultPreferences);
   const initialHousehold = await request('/api/state', { cookie: first.cookie });
   assert.equal((await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'not-a-palette' }
@@ -254,21 +258,37 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.equal((await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'forest', textSize: 'giant' }
   })).status, 400);
+  assert.equal((await request('/api/preferences', {
+    method: 'PUT', cookie: first.cookie, body: { colorPalette: 'forest', notificationImportant: 'true' }
+  })).status, 400);
   const firstPalette = await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'ocean', textSize: 'large' }
   });
   assert.equal(firstPalette.status, 200);
-  assert.deepEqual(firstPalette.json, { colorPalette: 'ocean', textSize: 'large', largeText: true });
-  assert.deepEqual((await request('/api/preferences', { cookie: first.cookie })).json, { colorPalette: 'ocean', textSize: 'large', largeText: true });
-  assert.deepEqual((await request('/api/preferences', { cookie: second.cookie })).json, { colorPalette: 'forest', textSize: 'normal', largeText: false });
+  assert.deepEqual(firstPalette.json, {
+    colorPalette: 'ocean', textSize: 'large', largeText: true,
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+  });
+  assert.deepEqual((await request('/api/preferences', { cookie: first.cookie })).json, firstPalette.json);
+  assert.deepEqual((await request('/api/preferences', { cookie: second.cookie })).json, defaultPreferences);
   const largerTextUpdate = await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'ocean', textSize: 'larger' }
   });
-  assert.deepEqual(largerTextUpdate.json, { colorPalette: 'ocean', textSize: 'larger', largeText: true });
+  assert.deepEqual(largerTextUpdate.json, {
+    colorPalette: 'ocean', textSize: 'larger', largeText: true,
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+  });
   const paletteOnlyUpdate = await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'lavender' }
   });
-  assert.deepEqual(paletteOnlyUpdate.json, { colorPalette: 'lavender', textSize: 'larger', largeText: true });
+  assert.deepEqual(paletteOnlyUpdate.json, {
+    colorPalette: 'lavender', textSize: 'larger', largeText: true,
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+  });
+  const lateTaskPreference = await request('/api/preferences', {
+    method: 'PUT', cookie: first.cookie, body: { colorPalette: 'lavender', notificationLateTasks: true }
+  });
+  assert.equal(lateTaskPreference.json.notificationLateTasks, true);
   assert.equal((await request('/api/state', { cookie: first.cookie })).json.revision, initialHousehold.json.revision);
   const state = await request('/api/state', { cookie: first.cookie });
   assert.equal(state.status, 200);
@@ -339,8 +359,17 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
     { id: 'note-test', title: 'Testnotitie', description: 'Een beschrijving', author: 'Niet vertrouwen', archived: false, important: true },
     { id: 'note-default', title: 'Standaardnotitie', description: 'Niet belangrijk', author: 'Niet vertrouwen', archived: false }
   ];
+  const messagesBeforeLateTask = smtp.messages.length;
   const saved = await request('/api/state', { method: 'PUT', cookie: first.cookie, body: { data: changed, revision: state.json.revision } });
   assert.equal(saved.status, 200);
+  assert.equal(saved.json.notificationWarning, false);
+  assert.equal(smtp.messages.length, messagesBeforeLateTask + 1);
+  assert.match(smtp.messages.at(-1), new RegExp(`To: ${emails[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i'));
+  assert.ok(decodeQuotedPrintable(smtp.messages.at(-1)).includes(changed.tasks[0].title));
+  const lateTaskPreferenceDisabled = await request('/api/preferences', {
+    method: 'PUT', cookie: first.cookie, body: { colorPalette: 'lavender', notificationLateTasks: false }
+  });
+  assert.equal(lateTaskPreferenceDisabled.json.notificationLateTasks, false);
   assert.deepEqual(saved.json.data, (await request('/api/state', { cookie: first.cookie })).json.data);
   assert.equal(saved.json.revision, state.json.revision + 1);
   assert.deepEqual(saved.json.data.appointments, changed.appointments);
@@ -403,11 +432,26 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.equal(childAccount.status, 201);
   const childFamily = await request('/api/household', { cookie: childAccount.cookie });
   assert.equal(childFamily.json.canInvite, false);
+  const parentAccounts = childFamily.json.members.filter(member => member.role !== 'child');
+  assert.deepEqual(childFamily.json.notificationRecipients, parentAccounts.map(member => String(member.id)));
+  assert.equal((await request('/api/household/notification-recipients', {
+    method: 'PUT',
+    cookie: first.cookie,
+    body: { userIds: ['99999999999999999999'] }
+  })).status, 400);
+  assert.equal((await request('/api/household/notification-recipients', {
+    method: 'PUT',
+    cookie: childAccount.cookie,
+    body: { userIds: parentAccounts.map(member => String(member.id)) }
+  })).status, 403);
   const childState = await request('/api/state', { cookie: childAccount.cookie });
   assert.equal(childState.json.role, 'child');
   assert.equal((await request('/api/preferences', {
     method: 'PUT', cookie: childAccount.cookie, body: { colorPalette: 'ocean' }
   })).status, 200);
+  assert.equal((await request('/api/preferences', {
+    method: 'PUT', cookie: childAccount.cookie, body: { colorPalette: 'ocean', notificationLateTasks: true }
+  })).status, 400);
   for (const change of [
     data => { data.tasks[0].title = 'Anders'; },
     data => { data.members[0].name = 'Anders'; },
@@ -425,15 +469,50 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   const childChanges = structuredClone(childState.json.data);
   childChanges.completed[`${childChanges.tasks[0].id}|2026-11-16`] = true;
   childChanges.groceries[0].done = true;
-  childChanges.groceries.push({ id: 'child-grocery', name: 'Brood', done: false, urgent: false });
+  childChanges.groceries.push(
+    { id: 'child-grocery', name: 'Brood', done: false, urgent: false },
+    { id: 'child-important-grocery', name: 'Koffie', done: false, urgent: true }
+  );
   childChanges.mealIdeas[0].wishedBy.push(childChanges.members[0].id);
   childChanges.mealIdeas.push({ id: 'child-meal', name: 'Soep', wishedBy: [] });
   childChanges.notes.push({ id: 'child-note', title: 'Hallo', description: 'Bericht', author: 'Kind', archived: false });
+  const messagesBeforeGroceries = smtp.messages.length;
   const childSaved = await request('/api/state', {
     method: 'PUT', cookie: childAccount.cookie, body: { data: childChanges, revision: childState.json.revision }
   });
   assert.equal(childSaved.status, 200);
+  assert.equal(childSaved.json.notificationWarning, false);
+  assert.equal(smtp.messages.length, messagesBeforeGroceries + 2);
+  const groceryMessages = smtp.messages.slice(messagesBeforeGroceries).map(decodeQuotedPrintable);
+  for (const recipient of [emails[0], emails[2]]) {
+    assert.ok(groceryMessages.some(message => message.includes(`To: ${recipient}`)));
+  }
+  assert.ok(groceryMessages.every(message => !message.includes(`To: ${emails[3]}`)));
+  assert.ok(groceryMessages.every(message => message.includes('Koffie')));
+  assert.ok(groceryMessages.every(message => message.includes('Andere boodschappen die nog niet zijn afgevinkt')));
+  assert.ok(groceryMessages.every(message => message.includes('Brood')));
+  assert.ok(groceryMessages.every(message => message.includes('Melk')));
   const stateAfterChildSave = (await request('/api/state', { cookie: childAccount.cookie })).json.data;
+  const completedImportantGrocery = structuredClone(stateAfterChildSave);
+  completedImportantGrocery.groceries.find(item => item.id === 'child-important-grocery').done = true;
+  const messagesBeforeCompletingGrocery = smtp.messages.length;
+  const completedGrocerySave = await request('/api/state', {
+    method: 'PUT',
+    cookie: childAccount.cookie,
+    body: { data: completedImportantGrocery, revision: childSaved.json.revision }
+  });
+  assert.equal(completedGrocerySave.status, 200);
+  assert.equal(smtp.messages.length, messagesBeforeCompletingGrocery);
+  const restoredImportantGrocery = structuredClone(completedImportantGrocery);
+  restoredImportantGrocery.groceries.find(item => item.id === 'child-important-grocery').done = false;
+  const messagesBeforeRestoringGrocery = smtp.messages.length;
+  const restoredGrocerySave = await request('/api/state', {
+    method: 'PUT',
+    cookie: childAccount.cookie,
+    body: { data: restoredImportantGrocery, revision: completedGrocerySave.json.revision }
+  });
+  assert.equal(restoredGrocerySave.status, 200);
+  assert.equal(smtp.messages.length, messagesBeforeRestoringGrocery + 2);
   const childUserId = childFamily.json.members.find(member => member.email === emails[3]).id;
   for (const item of [
     ...stateAfterChildSave.groceries.filter(item => item.id === 'child-grocery'),
@@ -503,7 +582,10 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.deepEqual((await request('/api/state', { cookie: first.cookie })).json.data.groceries, invitedChanged.groceries);
   const login = await request('/api/login', { method: 'POST', body: credentials });
   assert.equal(login.status, 200);
-  assert.deepEqual((await request('/api/preferences', { cookie: login.cookie })).json, { colorPalette: 'lavender', textSize: 'larger', largeText: true });
+  assert.deepEqual((await request('/api/preferences', { cookie: login.cookie })).json, {
+    colorPalette: 'lavender', textSize: 'larger', largeText: true,
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+  });
   assert.deepEqual((await request('/api/state', { cookie: login.cookie })).json.data.groceries, invitedChanged.groceries);
   assert.equal((await request('/api/logout', { method: 'POST', cookie: login.cookie })).status, 200);
   assert.equal((await request('/api/state', { cookie: login.cookie })).status, 401);

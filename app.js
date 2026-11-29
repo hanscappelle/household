@@ -52,6 +52,11 @@ let demoMode = false;
 let themeBeforeDemo = 'light';
 let colorPalette = 'forest';
 let textSize = 'normal';
+let notificationImportant = true;
+let notificationRegular = false;
+let notificationLateTasks = false;
+let notificationRecipients = [];
+let lastNotificationWarning = false;
 let saving = false;
 let needsRecovery = false;
 let selectedDate = dateKey(new Date());
@@ -107,9 +112,52 @@ function saveSharedAccountPreference(enabled) {
 }
 
 async function updateSessionSetting(input) {
-  const panel = input.closest('#session-settings');
-  const errorBox = panel.querySelector('#session-settings-error');
+  const panel = input.closest(
+    ['notificationImportant', 'notificationRegular', 'notificationLateTasks'].includes(input.name)
+      ? '#notification-settings'
+      : '#session-settings'
+  );
+  const errorBox = panel.querySelector('[role="alert"]');
   errorBox.textContent = '';
+  if (['notificationImportant', 'notificationRegular', 'notificationLateTasks'].includes(input.name)) {
+    const importantPreference = input.name === 'notificationImportant';
+    const regularPreference = input.name === 'notificationRegular';
+    const previousValue = importantPreference
+      ? notificationImportant
+      : regularPreference ? notificationRegular : notificationLateTasks;
+    if (importantPreference) notificationImportant = input.checked;
+    else if (regularPreference) notificationRegular = input.checked;
+    else notificationLateTasks = input.checked;
+    if (demoMode) {
+      showToast('Meldingsvoorkeur alleen voor deze demo aangepast');
+      return;
+    }
+    try {
+      const result = await api('api/preferences', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          colorPalette,
+          textSize,
+          notificationImportant,
+          notificationRegular,
+          notificationLateTasks
+        })
+      });
+      notificationImportant = result.notificationImportant;
+      notificationRegular = result.notificationRegular;
+      notificationLateTasks = result.notificationLateTasks;
+      showToast('Meldingsvoorkeur opgeslagen');
+    } catch (error) {
+      console.error('Meldingsvoorkeur opslaan mislukt:', error);
+      if (importantPreference) notificationImportant = previousValue;
+      else if (regularPreference) notificationRegular = previousValue;
+      else notificationLateTasks = previousValue;
+      input.checked = previousValue;
+      errorBox.textContent = `Meldingsvoorkeur opslaan is niet gelukt: ${error.message}`;
+    }
+    return;
+  }
   if (input.name === 'sharedAccount') {
     try {
       saveSharedAccountPreference(input.checked);
@@ -162,6 +210,7 @@ async function api(url, options = {}) {
 async function save(nextState = state, { mergeOnConflict = true } = {}) {
   if (demoMode) return true;
   const attempted = structuredClone(nextState);
+  lastNotificationWarning = false;
   saving = true;
   let writeConfirmed = false;
   document.querySelector('#app').inert = true;
@@ -212,6 +261,7 @@ async function save(nextState = state, { mergeOnConflict = true } = {}) {
       state = nextState;
       savedState = structuredClone(confirmed);
       revision = result.revision;
+      lastNotificationWarning = result.notificationWarning === true;
       return true;
     }
   } catch (error) {
@@ -734,7 +784,10 @@ async function updateTaskCompletion({ taskId, date, memberId, checked }) {
     if (!demoMode) completion.completedByUserId = currentUserId;
     state.completed[key] = completion;
   } else delete state.completed[key];
-  if (await save()) render();
+  if (await save()) {
+    render();
+    if (lastNotificationWarning) showToast('Taakstatus opgeslagen, maar e-mailmelding versturen is mislukt.');
+  }
 }
 
 async function markCompletionNotLate({ taskId, date, memberId }) {
@@ -1389,6 +1442,27 @@ function renderBackup() {
       <div id="palette-error" role="alert"></div>
       <button class="button" type="submit">Weergavevoorkeuren opslaan</button>
     </form>
+    <section id="notification-settings" class="panel backup-panel">
+      <h2>Meldingen</h2>
+      <p>E-mailmeldingen worden naar het e-mailadres van deze login gestuurd.</p>
+      ${isChild() ? '' : `<fieldset class="notification-recipient-list">
+        <legend>Wie mag e-mailmeldingen ontvangen?</legend>
+        <p class="field-help">Deze keuze geldt voor alle soorten meldingen. Standaard zijn alleen ouderaccounts geselecteerd.</p>
+        ${householdInfo.members.map(account => {
+          const member = state.members.find(item => item.email?.toLowerCase() === account.email.toLowerCase());
+          const label = member ? `${member.name} (${account.email})` : account.email;
+          return `<label class="important-checkbox"><input type="checkbox" name="notificationRecipient" value="${escapeHtml(String(account.id))}" ${notificationRecipients.includes(String(account.id)) ? 'checked' : ''}> ${escapeHtml(label)}${account.role === 'child' ? ' · kindaccount' : ' · ouderaccount'}</label>`;
+        }).join('')}
+        <div id="notification-recipients-error" role="alert"></div>
+      </fieldset>`}
+      <label class="important-checkbox"><input type="checkbox" name="notificationImportant" ${notificationImportant ? 'checked' : ''}> E-mail bij toegevoegde belangrijke (dringende) boodschappen</label>
+      <div class="field-help">Standaard ingeschakeld.</div>
+      <label class="important-checkbox"><input type="checkbox" name="notificationRegular" ${notificationRegular ? 'checked' : ''}> E-mail bij toegevoegde niet-dringende boodschappen</label>
+      <div class="field-help">Standaard uitgeschakeld. Wijzigingen worden direct opgeslagen.</div>
+      ${isChild() ? '' : `<label class="important-checkbox"><input type="checkbox" name="notificationLateTasks" ${notificationLateTasks ? 'checked' : ''}> E-mail wanneer een gezinslid een taak te laat afrondt</label>
+      <div class="field-help">Alleen ouderaccounts ontvangen deze melding. Standaard uitgeschakeld.</div>`}
+      <div id="notification-settings-error" role="alert"></div>
+    </section>
     ${isChild() ? '' : `<form id="customization-form" class="panel backup-panel">
       <h2>Teksten personaliseren</h2>
       <p>Deze teksten zijn zichtbaar voor iedereen in jullie gezinsdashboard.</p>
@@ -2038,6 +2112,7 @@ document.addEventListener('click', async event => {
       state = nextState;
       render();
       [...document.querySelectorAll('[data-action="toggle-grocery-urgent"]')].find(item => item.dataset.id === button.dataset.id)?.focus();
+      if (lastNotificationWarning) showToast('Boodschap bijgewerkt, maar e-mailmelding versturen is mislukt.');
     }
   }
   if (action === 'delete-grocery') {
@@ -2132,7 +2207,42 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('change', async event => {
   const target = event.target;
-  if (target.closest('#session-settings') && target.matches('input[type="checkbox"]')) {
+  if (
+    target.name === 'notificationRecipient' &&
+    target.closest('#notification-settings')
+  ) {
+    const errorBox = document.querySelector('#notification-recipients-error');
+    errorBox.textContent = '';
+    const previousRecipients = notificationRecipients;
+    const nextRecipients = target.checked
+      ? [...notificationRecipients, target.value]
+      : notificationRecipients.filter(id => id !== target.value);
+    target.disabled = true;
+    try {
+      const result = await api('api/household/notification-recipients', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userIds: nextRecipients })
+      });
+      notificationRecipients = result.notificationRecipients;
+      showToast('E-mailontvangers opgeslagen');
+    } catch (error) {
+      console.error('E-mailontvangers opslaan mislukt:', error);
+      notificationRecipients = previousRecipients;
+      target.checked = previousRecipients.includes(target.value);
+      errorBox.textContent = `E-mailontvangers opslaan is niet gelukt: ${error.message}`;
+    } finally {
+      target.disabled = false;
+    }
+    return;
+  }
+  if (
+    target.closest(
+      ['notificationImportant', 'notificationRegular', 'notificationLateTasks'].includes(target.name)
+        ? '#notification-settings'
+        : '#session-settings'
+    ) && target.matches('input[type="checkbox"]')
+  ) {
     await updateSessionSetting(target);
     return;
   }
@@ -2332,7 +2442,12 @@ document.addEventListener('submit', async event => {
   const nextState = meal
     ? { ...state, mealIdeas: [...state.mealIdeas, { id: crypto.randomUUID(), name, wishedBy: [], ...localCreationMetadata() }] }
     : { ...state, groceries: [...state.groceries, { id: crypto.randomUUID(), name, done: false, urgent: false, ...localCreationMetadata() }] };
-  if (await save(nextState)) { state = nextState; render(); document.querySelector(meal ? '#meal-idea-name' : '#grocery-name').focus(); }
+  if (await save(nextState)) {
+    state = nextState;
+    render();
+    document.querySelector(meal ? '#meal-idea-name' : '#grocery-name').focus();
+    if (!meal && lastNotificationWarning) showToast('Boodschap opgeslagen, maar e-mailmelding versturen is mislukt.');
+  }
 });
 
 document.addEventListener('input', event => {
@@ -2410,6 +2525,7 @@ function startDemo() {
   currentRole = 'owner';
   sharedAccount = sessionIsShared;
   householdInfo = { members: [], invitations: [], canInvite: false };
+  notificationRecipients = [];
   applyColorPalette('forest');
   document.querySelector('#auth-screen').hidden = true;
   document.querySelector('#app').hidden = false;
@@ -2425,6 +2541,7 @@ function startDemo() {
 async function openAccount() {
   const result = await api('api/state');
   householdInfo = await api('api/household');
+  notificationRecipients = householdInfo.notificationRecipients;
   const preferences = await api('api/preferences');
   state = validateBackup({ format: BACKUP_FORMAT, version: 1, data: result.data });
   savedState = structuredClone(state);
@@ -2435,6 +2552,9 @@ async function openAccount() {
   sharedAccount = loadSharedAccountPreference();
   applyColorPalette(preferences.colorPalette);
   applyTextSize(preferences.textSize);
+  notificationImportant = preferences.notificationImportant;
+  notificationRegular = preferences.notificationRegular;
+  notificationLateTasks = preferences.notificationLateTasks;
   document.querySelector('#auth-screen').hidden = true;
   document.querySelector('#invite-screen').hidden = true;
   document.querySelector('#app').hidden = false;
@@ -2686,9 +2806,13 @@ document.querySelector('#logout').addEventListener('click', async () => {
     currentUserId = '';
     currentRole = '';
     sharedAccount = false;
+    notificationRecipients = [];
     document.querySelector('#shared-account-banner').hidden = true;
     colorPalette = 'forest';
     document.documentElement.dataset.palette = colorPalette;
+    notificationImportant = true;
+    notificationRegular = false;
+    notificationLateTasks = false;
     document.querySelector('#auth-error').textContent = '';
   } catch (error) {
     console.error('Uitloggen mislukt:', error);

@@ -268,7 +268,13 @@ staan onderaan de lijst; je kunt ze ook opnieuw aanvinken als nodig. Niet
 afgevinkte dringende boodschappen staan boven andere niet-afgevinkte producten.
 Met het vlaggetje naast een product markeer je het als dringend of verwijder je
 die markering. Ook bij afgevinkte producten blijft de markering bewaard. De
-lijst hoort bij je account.
+lijst hoort bij je account. In **Instellingen → Meldingen** kun je per login
+e-mailmeldingen kiezen voor dringende boodschappen (standaard aan) en
+niet-dringende boodschappen (standaard uit). Een dringende melding wordt
+verstuurd wanneer een boodschap als dringend wordt toegevoegd of gemarkeerd,
+of wanneer een al dringende boodschap opnieuw wordt afgevinkt als niet gekocht.
+De mail toont de gewijzigde boodschappen en daarna de andere boodschappen die
+nog niet zijn afgevinkt.
 
 ### Kookinspiratie
 
@@ -296,6 +302,21 @@ Je kunt op deze pagina ook kiezen uit de kleurenpaletten Bosgroen,
 Oceaanblauw, Lavendel en Terracotta. Het gekozen palet wordt per login
 opgeslagen, geldt ook in de donkere modus en verandert de weergave voor andere
 gezinsaccounts niet. Bestaande accounts beginnen met Bosgroen.
+
+#### Meldingen
+
+Onder **Meldingen** kan ieder account direct e-mailmeldingen aan- of uitzetten
+voor nieuw toegevoegde dringende boodschappen en voor niet-dringende
+boodschappen. Dringende boodschappen sturen standaard een e-mail; voor
+niet-dringende boodschappen staat dit standaard uit. De voorkeuren gelden
+alleen voor de eigen login. De e-mail wordt verstuurd naar het e-mailadres van
+die login. Ouderaccounts kunnen daarnaast e-mail inschakelen wanneer een taak
+te laat wordt afgerond. Deze melding staat standaard uit en wordt alleen naar
+ouderaccounts gestuurd die haar hebben ingeschakeld. Bovenaan kies je welke
+accounts e-mailmeldingen mogen ontvangen; standaard zijn alleen de
+ouderaccounts geselecteerd. Deze ontvangerskeuze geldt voor alle soorten
+meldingen. Bij boodschappenmails staan de gewijzigde boodschappen bovenaan,
+gevolgd door de andere boodschappen die op dat moment nog niet zijn afgevinkt.
 
 #### Sessie en spraak
 
