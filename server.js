@@ -335,20 +335,6 @@ router.post('/api/register', authLimit, async (req, res) => {
     await connection.beginTransaction();
     const [result] = await connection.execute('INSERT INTO users (email, password_salt, password_hash, data, revision, email_verified) VALUES (?, ?, ?, ?, 1, 0)', [email, salt, passwordHash, JSON.stringify(initialState())]);
     userId = result.insertId;
-    if (invitation.role !== 'child') {
-      const [households] = await connection.execute(
-        'SELECT notification_recipient_ids FROM households WHERE id = ? FOR UPDATE',
-        [invitation.household_id]
-      );
-      if (households[0].notification_recipient_ids != null) {
-        const recipients = JSON.parse(households[0].notification_recipient_ids);
-        if (!recipients.includes(String(userId))) recipients.push(String(userId));
-        await connection.execute(
-          'UPDATE households SET notification_recipient_ids = ? WHERE id = ?',
-          [JSON.stringify(recipients), invitation.household_id]
-        );
-      }
-    }
     await createHousehold(userId, connection);
     await connection.commit();
   } catch (error) {
@@ -678,6 +664,20 @@ router.post('/api/invitations/accept', authLimit, async (req, res) => {
       [invitation.email, salt, passwordHash, JSON.stringify(initialState()), invitation.household_id, invitation.role]
     );
     userId = result.insertId;
+    if (invitation.role !== 'child') {
+      const [households] = await connection.execute(
+        'SELECT notification_recipient_ids FROM households WHERE id = ? FOR UPDATE',
+        [invitation.household_id]
+      );
+      if (households[0].notification_recipient_ids != null) {
+        const recipients = JSON.parse(households[0].notification_recipient_ids);
+        if (!recipients.includes(String(userId))) recipients.push(String(userId));
+        await connection.execute(
+          'UPDATE households SET notification_recipient_ids = ? WHERE id = ?',
+          [JSON.stringify(recipients), invitation.household_id]
+        );
+      }
+    }
     if (invitation.member_id) {
       const [households] = await connection.execute('SELECT data, revision FROM households WHERE id = ? FOR UPDATE', [invitation.household_id]);
       const data = JSON.parse(households[0].data);
