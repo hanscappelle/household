@@ -484,7 +484,9 @@ verwijdert deze weer. Zonder databaseconfiguratie wordt de test overgeslagen.
 
 Android-debugversie: [APK downloaden](release/app-debug.apk)
 
-De debug-app wordt op Android weergegeven als `(D) Ons huishouden`.
+De debug-app wordt op Android weergegeven als `(D) Ons huishouden` en heeft
+package-ID `be.hcpl.android.bubble.debug`. Daardoor kan ze naast de gewone
+app worden geïnstalleerd, met afzonderlijke appgegevens.
 
 Open de map `android` in Android Studio en bouw of start de app op een
 Android-apparaat of emulator. Je kunt vanuit die map ook
