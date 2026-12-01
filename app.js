@@ -525,6 +525,34 @@ function completionKey(task, date) {
   return `${task.id}|${occurrenceDate || dateKey(date)}`;
 }
 
+function completionAssignmentsToRestore(task, date, completedByMemberId) {
+  if (!completedByMemberId || !isDone(task, date, completedByMemberId)) return null;
+  const completion = state.completed[completionKey(task, date)];
+  if (task.freeToTake) {
+    return completion && typeof completion === 'object' && !completion.memberCompletions &&
+      completion.completedByMemberId === completedByMemberId
+      ? { freeToTake: true, memberIds: [] }
+      : null;
+  }
+  const assignedMembers = scheduledMembersOn(task, date);
+  if (completion?.memberCompletions) {
+    const memberIds = assignedMembers
+      .filter(member => {
+        const record = completion.memberCompletions[member.id];
+        return record && completionMemberId(member.id, record) === completedByMemberId &&
+          member.id !== completedByMemberId;
+      })
+      .map(member => member.id);
+    return memberIds.length ? { freeToTake: false, memberIds } : null;
+  }
+  if (assignedMembers.length !== 1) return null;
+  const [assignedMember] = assignedMembers;
+  return completionMemberId(assignedMember.id, completion) === completedByMemberId &&
+    assignedMember.id !== completedByMemberId
+    ? { freeToTake: false, memberIds: [assignedMember.id] }
+    : null;
+}
+
 function isDone(task, date, memberId) {
   const completion = state.completed[completionKey(task, date)];
   const completedOnDate = record => {
@@ -607,7 +635,10 @@ function taskMenu(task, date, memberId) {
   const lateAction = isLate(task, date, memberId)
     ? `<button type="button" data-action="mark-not-late" data-id="${id}" data-date="${dateKey(date)}"${memberData}>Niet te laat</button>`
     : '';
-  return `<div class="note-menu-wrap task-menu-wrap"><button type="button" class="note-menu-trigger task-action" data-action="toggle-note-menu" aria-label="Acties voor ${title}" aria-expanded="false">···</button><div class="note-actions-menu" hidden><button type="button" data-action="edit-task" data-id="${id}">Taak bewerken</button>${lateAction}</div></div>`;
+  const notPerformedByMeAction = completionAssignmentsToRestore(task, date, memberId)
+    ? `<button type="button" data-action="mark-not-performed-by-me" data-id="${id}" data-date="${dateKey(date)}"${memberData}>Niet door mij uitgevoerd</button>`
+    : '';
+  return `<div class="note-menu-wrap task-menu-wrap"><button type="button" class="note-menu-trigger task-action" data-action="toggle-note-menu" aria-label="Acties voor ${title}" aria-expanded="false">···</button><div class="note-actions-menu" hidden><button type="button" data-action="edit-task" data-id="${id}">Taak bewerken</button>${notPerformedByMeAction}${lateAction}</div></div>`;
 }
 
 function taskSchedule(task) {
@@ -816,6 +847,35 @@ async function markCompletionNotLate({ taskId, date, memberId }) {
   if (await save()) {
     render();
     showToast('Taak gemarkeerd als niet te laat');
+  }
+}
+
+async function markCompletionNotPerformedByMe({ taskId, date, memberId }) {
+  if (isChild()) return;
+  const task = state.tasks.find(item => item.id === taskId);
+  if (!task) return;
+  const selectedDate = parseDate(date);
+  const assignmentToRestore = completionAssignmentsToRestore(task, selectedDate, memberId);
+  if (!assignmentToRestore) return;
+  const key = completionKey(task, selectedDate);
+  const completion = state.completed[key];
+  if (assignmentToRestore.freeToTake) {
+    const { completedByMemberId, ...record } = completion;
+    state.completed[key] = record;
+  } else if (completion.memberCompletions) {
+    const memberCompletions = { ...completion.memberCompletions };
+    for (const assignedMemberId of assignmentToRestore.memberIds) {
+      const { completedByMemberId, ...record } = memberCompletions[assignedMemberId];
+      memberCompletions[assignedMemberId] = record;
+    }
+    state.completed[key] = { ...completion, memberCompletions };
+  } else {
+    const { completedByMemberId, ...record } = completion;
+    state.completed[key] = record;
+  }
+  if (await save()) {
+    render();
+    showToast('De oorspronkelijke taakverdeling is hersteld');
   }
 }
 
@@ -1499,7 +1559,7 @@ function renderHelp() {
         <p>De uitnodigingslink is zeven dagen geldig. Deel hem alleen met de bedoelde persoon. Kindaccounts kunnen geen bestaande gezinsleden bewerken of verwijderen, gezinsleden uitnodigen of uitnodigingen intrekken. Ze kunnen taken alleen afvinken, boodschappen en gerechten toevoegen en afvinken, en notities plaatsen. Bestaande boodschappen, gerechten en notities verwijderen of wijzigen is voorbehouden aan ouders.</p>
       </section>
       <section class="panel help-panel"><h2>Overzicht en taken</h2>
-        <p>Op <a href="#overzicht">Overzicht</a> zie je de weekplanning, taken en verjaardagen. Kies een dag in de agenda of gebruik de pijlen om naar een andere week te gaan. De taken van de gekozen dag staan gegroepeerd per verantwoordelijke. Vink een taak af wanneer die klaar is.</p>
+        <p>Op <a href="#overzicht">Overzicht</a> zie je de weekplanning, taken en verjaardagen. Kies een dag in de agenda of gebruik de pijlen om naar een andere week te gaan. De taken van de gekozen dag staan gegroepeerd per verantwoordelijke. Vink een taak af wanneer die klaar is. Is een taak door iemand anders afgevinkt dan voor wie ze was ingepland, dan kun je via de drie puntjes <strong>Niet door mij uitgevoerd</strong> kiezen. De taak blijft afgerond en wordt weer aan de oorspronkelijk ingeplande persoon gekoppeld. Is een taak voor iedereen door iemand opgenomen, dan zet deze optie de voltooide taak terug bij <strong>Voor iedereen</strong>. Kindaccounts hebben deze optie niet.</p>
         <p>Naast de weekplanning zie je de gezinsleden; daaronder staan gedeelde notities als post-its. Kies <strong>Notitie toevoegen</strong> om in een venster een titel en beschrijving in te vullen. De auteur wordt automatisch ingevuld. Zet eventueel <strong>Markeer als belangrijk</strong> aan; dit staat standaard uit. Belangrijke notities krijgen een uitroepteken en staan bovenaan.</p>
         <p>Open het driepuntjesmenu op een post-it om die te bewerken of te archiveren. Bij bewerken door een ander gezinslid worden diens naam en bewerktijd vermeld. Gearchiveerde notities verdwijnen van het overzicht. Via <a href="#notitiearchief">Notitiearchief</a> kun je ze herstellen of definitief verwijderen.</p>
         <p>Op <a href="#taken">Alle taken</a> kun je een taak openen om de planning te wijzigen. Kies per dag, week, maand of eenmalige datum wie de taak uitvoert. Een eenmalige taak verschijnt alleen op de gekozen datum en wordt niet herhaald. Standaard wijs je de taak aan één gezinslid toe; zet <strong>Gedeelde taak</strong> aan om meerdere personen te selecteren. Zet <strong>Vrij in te plannen</strong> aan om een taak zonder vaste dag te plannen; bij terugkerende taken blijft ze deze periode in de planning staan tot ze is afgerond en verschijnt ze daarna weer in de volgende periode. Bij een eenmalige taak blijft ze vanaf de gekozen datum staan tot ze is afgerond, zonder opnieuw te verschijnen. Je kunt dit combineren met <strong>Voor iedereen</strong>. De taak verschijnt dan bovenaan de planning, zonder verantwoordelijke. Zonder de combinatie met vrij inplannen verschijnt een taak voor iedereen op de reguliere frequentiedag en schuift ze dagelijks door zolang die openstaat. Markeer in het taakformulier belangrijke taken; die herken je aan het label <strong>Belangrijk</strong>. Gebruik de zoekbalk en filters om taken terug te vinden.</p>
@@ -2067,6 +2127,13 @@ document.addEventListener('click', async event => {
   }
   if (action === 'mark-not-late') {
     await markCompletionNotLate({
+      taskId: button.dataset.id,
+      date: button.dataset.date,
+      memberId: button.dataset.memberId
+    });
+  }
+  if (action === 'mark-not-performed-by-me') {
+    await markCompletionNotPerformedByMe({
       taskId: button.dataset.id,
       date: button.dataset.date,
       memberId: button.dataset.memberId

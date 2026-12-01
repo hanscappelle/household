@@ -371,6 +371,91 @@ test('individual logins reassign only the completed task occurrence', async () =
   assert.equal(context.isDone(context.state.tasks[0], nextOccurrence, 'm1'), false);
 });
 
+test('adults can restore a completed occurrence to its original assignee without reopening it', async () => {
+  const app = readFileSync(require.resolve('../app'), 'utf8');
+  const context = vm.createContext({
+    state: {
+      members: [{ id: 'm1', name: 'Ada' }, { id: 'm2', name: 'Bram' }],
+      tasks: [{
+        id: 'daily', title: 'Tafel dekken', frequency: 'daily',
+        dailyAssignments: { 1: ['m1'] }
+      }],
+      completed: {
+        'daily|2026-11-16': {
+          completedAt: '2026-11-16',
+          completedByUserId: 'user-2',
+          completedByMemberId: 'm2'
+        }
+      }
+    },
+    DAYS: ['ma', 'di', 'wo', 'do', 'vr', 'za', 'zo'],
+    FREQUENCIES: { daily: 'Dagelijks', weekly: 'Wekelijks', monthly: 'Maandelijks', yearly: 'Jaarlijks', once: 'Eenmalig' },
+    demoMode: false,
+    isChild: () => false,
+    dateKey: date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
+    validBackupDate: value => /^\d{4}-\d{2}-\d{2}$/.test(value || ''),
+    parseDate: key => {
+      const [year, month, day] = key.split('-').map(Number);
+      return new Date(year, month - 1, day);
+    },
+    isoWeek: () => 1,
+    currentMember: () => ({ id: 'm2' }),
+    save: async () => true,
+    render() {},
+    showToast() {}
+  });
+  vm.runInNewContext(readFileSync(require.resolve('../task-scheduling'), 'utf8'), context);
+  vm.runInContext(
+    app.slice(app.indexOf('function membersForAssignment('), app.indexOf('function completionKey(')) +
+    app.slice(app.indexOf('function completionKey('), app.indexOf('function showToast(')) +
+    app.slice(app.indexOf('async function markCompletionNotPerformedByMe('), app.indexOf('function speakText(')),
+    context
+  );
+
+  const completedDay = context.parseDate('2026-11-16');
+  assert.equal(context.isDone(context.state.tasks[0], completedDay, 'm2'), true);
+  assert.deepEqual([...context.membersOn(context.state.tasks[0], completedDay).map(member => member.id)], ['m2']);
+  assert.deepEqual([...context.completionAssignmentsToRestore(
+    context.state.tasks[0], completedDay, 'm2'
+  ).memberIds], ['m1']);
+  await context.markCompletionNotPerformedByMe({
+    taskId: 'daily', date: '2026-11-16', memberId: 'm2'
+  });
+  assert.deepEqual({ ...context.state.completed['daily|2026-11-16'] }, {
+    completedAt: '2026-11-16',
+    completedByUserId: 'user-2'
+  });
+  assert.equal(context.isDone(context.state.tasks[0], completedDay, 'm1'), true);
+  assert.deepEqual([...context.membersOn(context.state.tasks[0], completedDay).map(member => member.id)], ['m1']);
+  assert.equal(context.tasksOn(completedDay).length, 1);
+  assert.deepEqual([...context.membersOn(
+    context.state.tasks[0], context.parseDate('2026-11-23')
+  ).map(member => member.id)], ['m1']);
+});
+
+test('the not-performed-by-me option requires a reassigned completion and is hidden from children', () => {
+  const app = readFileSync(require.resolve('../app'), 'utf8');
+  const context = vm.createContext({
+    isChild: () => false,
+    escapeHtml: value => String(value),
+    dateKey: () => '2026-11-16',
+    isLate: () => false,
+    completionAssignmentsToRestore: () => ['m1']
+  });
+  vm.runInContext(
+    app.slice(app.indexOf('function taskMenu('), app.indexOf('function taskSchedule(')),
+    context
+  );
+
+  const task = { id: 'daily', title: 'Tafel dekken', freeToTake: false };
+  assert.match(context.taskMenu(task, new Date(), 'm2'), /Niet door mij uitgevoerd/);
+  context.completionAssignmentsToRestore = () => null;
+  assert.doesNotMatch(context.taskMenu(task, new Date(), 'm2'), /Niet door mij uitgevoerd/);
+  context.completionAssignmentsToRestore = () => ({ freeToTake: true, memberIds: [] });
+  context.isChild = () => true;
+  assert.doesNotMatch(context.taskMenu(task, new Date(), 'm2'), /Niet door mij uitgevoerd/);
+});
+
 test('individual logins can take ownership of an everyone task for one occurrence', async () => {
   const app = readFileSync(require.resolve('../app'), 'utf8');
   const context = vm.createContext({
@@ -388,6 +473,7 @@ test('individual logins can take ownership of an everyone task for one occurrenc
     accountEmail: 'bram@example.test',
     sharedAccount: false,
     demoMode: false,
+    isChild: () => false,
     dateKey: date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
     validBackupDate: value => /^\d{4}-\d{2}-\d{2}$/.test(value || ''),
     parseDate: key => {
@@ -396,7 +482,8 @@ test('individual logins can take ownership of an everyone task for one occurrenc
     },
     isoWeek: () => 1,
     save: async () => true,
-    render() {}
+    render() {},
+    showToast() {}
   });
   context.currentMember = () => context.state.members.find(member => member.id === 'm2');
   vm.runInNewContext(readFileSync(require.resolve('../task-scheduling'), 'utf8'), context);
@@ -414,8 +501,22 @@ test('individual logins can take ownership of an everyone task for one occurrenc
   assert.equal(context.state.completed['shared-weekly|2026-11-16'].completedByMemberId, 'm2');
   assert.deepEqual([...context.membersOn(context.state.tasks[0], completedDay).map(member => member.id)], ['m2']);
   assert.equal(context.isDone(context.state.tasks[0], completedDay, 'm2'), true);
+  assert.equal(context.completionAssignmentsToRestore(
+    context.state.tasks[0], completedDay, 'm2'
+  ).freeToTake, true);
+
+  const completedAt = context.state.completed['shared-weekly|2026-11-16'].completedAt;
+  await context.markCompletionNotPerformedByMe({
+    taskId: 'shared-weekly', date: '2026-11-16', memberId: 'm2'
+  });
+  assert.equal(context.state.completed['shared-weekly|2026-11-16'].completedAt, completedAt);
+  assert.equal(context.state.completed['shared-weekly|2026-11-16'].completedByUserId, 'user-2');
+  assert.equal(context.state.completed['shared-weekly|2026-11-16'].completedByMemberId, undefined);
+  assert.equal(context.isDone(context.state.tasks[0], completedDay), true);
+  assert.deepEqual([...context.membersOn(context.state.tasks[0], completedDay)], []);
 
   const nextOccurrence = context.parseDate('2026-11-23');
+  assert.equal(context.isDone(context.state.tasks[0], nextOccurrence), false);
   assert.deepEqual([...context.membersOn(context.state.tasks[0], nextOccurrence)], []);
 });
 

@@ -31,6 +31,12 @@ verschijnt dan bij ieder van hen. Een terugkerende taak telt voor elke dag
 waarop die is ingepland. Naast iedere naam toont het overzicht het aantal
 uitgevoerde taken van het totaal, bijvoorbeeld `3/6`; in spraak wordt dit voluit
 uitgesproken, bijvoorbeeld "3 taken van 6 taken uitgevoerd".
+Als iemand een taak afvinkt die voor een ander gezinslid was ingepland, kan
+een volwassene via het driepuntjesmenu **Niet door mij uitgevoerd** kiezen.
+De taak blijft afgerond en wordt voor die herhaling weer aan het oorspronkelijk
+ingeplande gezinslid gekoppeld. Is een taak **Voor iedereen** door iemand
+opgenomen, dan zet deze optie de voltooide taak weer terug bij **Voor iedereen**.
+Kindaccounts hebben deze optie niet.
 Zet bij een taak **Vrij op te nemen taak** aan om die zonder toewijzing onder
 **Vrij op te nemen taken** in de dagplanning te tonen. Een open taak schuift
 dagelijks door. Als de volgende reguliere frequentiedag aanbreekt terwijl de
