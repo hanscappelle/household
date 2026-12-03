@@ -304,12 +304,12 @@ function newHouseholdState(email) {
   return data;
 }
 
-function addInvitedMember(data, email, role, name) {
+function addInvitedMember(data, email, role, name, birthDate = null) {
   const label = role === 'child' ? 'Kind' : 'Ouder';
   const names = new Set(data.members.map(member => member.name.toLowerCase()));
   let number = 1;
   while (names.has(`${label} ${number}`.toLowerCase())) number++;
-  const member = { id: randomUUID(), name: name || `${label} ${number}`, birthDate: null, email, createdAt: new Date().toISOString().slice(0, 10) };
+  const member = { id: randomUUID(), name: name || `${label} ${number}`, birthDate, email, createdAt: new Date().toISOString().slice(0, 10) };
   data.members.push(member);
   return member;
 }
@@ -631,10 +631,15 @@ router.post('/api/invitations', authenticate, async (req, res) => {
   const role = req.body?.role;
   const memberId = req.body?.memberId;
   const memberName = req.body?.memberName;
+  const birthDate = req.body?.birthDate;
+  const birthDateValue = typeof birthDate === 'string' ? new Date(`${birthDate}T00:00:00Z`) : null;
   if (!emailValid(email) || !['parent', 'child'].includes(role) ||
       (memberId !== null && memberId !== undefined && (typeof memberId !== 'string' || !memberId.trim())) ||
-      (memberName !== undefined && (typeof memberName !== 'string' || !memberName.trim() || memberName.trim().length > 80 || memberId))) {
-    return res.status(400).json({ error: 'Vul een geldige naam, e-mailadres en rol in.' });
+      (memberName !== undefined && (typeof memberName !== 'string' || !memberName.trim() || memberName.trim().length > 80 || memberId)) ||
+      (birthDate != null && (!memberName || !birthDateValue || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate) ||
+        Number.isNaN(birthDateValue.getTime()) || birthDateValue.toISOString().slice(0, 10) !== birthDate ||
+        birthDate < '1900-01-01' || birthDate > new Date().toISOString().slice(0, 10)))) {
+    return res.status(400).json({ error: 'Vul een geldige naam, geboortedatum, e-mailadres en rol in.' });
   }
   if (req.user.household_role === 'child') return res.status(403).json({ error: 'Alleen ouders kunnen gezinsleden uitnodigen.' });
   const token = randomBytes(32).toString('base64url');
@@ -678,15 +683,16 @@ router.post('/api/invitations', authenticate, async (req, res) => {
       await connection.rollback();
       return res.status(409).json({ error: 'Dit e-mailadres is al aan een ander gezinslid gekoppeld.' });
     }
+    const createdMember = !member;
     if (member) {
       member.email = email;
     } else {
-      member = addInvitedMember(data, email, role, memberName?.trim());
+      member = addInvitedMember(data, email, role, memberName?.trim(), birthDate ?? null);
     }
     await connection.execute('UPDATE households SET data = ?, revision = revision + 1 WHERE id = ?', [JSON.stringify(data), req.user.household_id]);
     await connection.execute(
-      'INSERT INTO invitations (token_hash, household_id, email, role, member_id, invited_by_user_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY))',
-      [hashToken(token), req.user.household_id, email, role, member.id, req.user.id]
+      'INSERT INTO invitations (token_hash, household_id, email, role, member_id, member_created, invited_by_user_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY))',
+      [hashToken(token), req.user.household_id, email, role, member.id, createdMember, req.user.id]
     );
     await connection.commit();
   } catch (error) {
@@ -839,7 +845,7 @@ router.get('/api/household', authenticate, async (req, res) => {
     ? members.filter(member => member.role !== 'child').map(member => String(member.id))
     : JSON.parse(households[0].notification_recipient_ids);
   const [invitations] = await pool.execute(
-    "SELECT id, email, role, DATE_FORMAT(expires_at, '%Y-%m-%dT%H:%i:%sZ') AS expiresAt FROM invitations WHERE household_id = ? AND accepted_at IS NULL AND expires_at > UTC_TIMESTAMP() ORDER BY id DESC",
+    "SELECT id, email, role, member_created AS memberCreated, DATE_FORMAT(expires_at, '%Y-%m-%dT%H:%i:%sZ') AS expiresAt FROM invitations WHERE household_id = ? AND accepted_at IS NULL AND expires_at > UTC_TIMESTAMP() ORDER BY id DESC",
     [req.user.household_id]
   );
   res.json({
@@ -1091,8 +1097,8 @@ router.post('/api/household-deletions', authenticate, authLimit, async (req, res
   }
 });
 
-router.post('/api/household/members/remove', authenticate, async (req, res) => {
-  const { memberId, revision } = req.body || {};
+router.post('/api/household/members/remove', authenticate, authLimit, async (req, res) => {
+  const { memberId, revision, password } = req.body || {};
   if (typeof memberId !== 'string' || !memberId.trim() || !Number.isSafeInteger(revision) || revision < 1) {
     return res.status(400).json({ error: 'Ongeldig gezinslid of revisie.' });
   }
@@ -1109,7 +1115,7 @@ router.post('/api/household/members/remove', authenticate, async (req, res) => {
       return res.status(409).json({ error: 'De gegevens zijn ondertussen op een ander apparaat gewijzigd. Herlaad en probeer opnieuw.' });
     }
     const [requesters] = await connection.execute(
-      'SELECT role FROM household_memberships WHERE user_id = ? AND household_id = ? FOR UPDATE',
+      'SELECT users.password_salt, users.password_hash, household_memberships.role FROM users JOIN household_memberships ON household_memberships.user_id = users.id WHERE users.id = ? AND household_memberships.household_id = ? FOR UPDATE',
       [req.user.id, req.user.household_id]
     );
     if (!requesters.length || requesters[0].role === 'child') {
@@ -1122,6 +1128,15 @@ router.post('/api/household/members/remove', authenticate, async (req, res) => {
     if (!member) {
       await connection.rollback();
       return res.status(404).json({ error: 'Dit gezinslid bestaat niet meer.' });
+    }
+    if (typeof password !== 'string' || Buffer.byteLength(password, 'utf8') > 1024) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'Vul je eigen wachtwoord in.' });
+    }
+    const calculated = await scrypt(password, requesters[0].password_salt, 64);
+    if (!timingSafeEqual(calculated, Buffer.from(requesters[0].password_hash, 'hex'))) {
+      await connection.rollback();
+      return res.status(401).json({ error: 'Je wachtwoord is onjuist.' });
     }
     const email = typeof member.email === 'string' ? member.email.trim().toLowerCase() : '';
     const [accounts] = email ? await connection.execute(
@@ -1197,13 +1212,77 @@ router.put('/api/household/notification-recipients', authenticate, async (req, r
   res.json({ notificationRecipients: userIds });
 });
 
-router.delete('/api/invitations/:id', authenticate, async (req, res) => {
+router.delete('/api/invitations/:id', authenticate, authLimit, async (req, res) => {
   if (req.user.household_role === 'child' || !/^\d+$/.test(req.params.id)) {
     return res.status(403).json({ error: 'Deze uitnodiging kan niet worden ingetrokken.' });
   }
-  const [result] = await pool.execute('DELETE FROM invitations WHERE id = ? AND household_id = ? AND accepted_at IS NULL', [req.params.id, req.user.household_id]);
-  if (!result.affectedRows) return res.status(404).json({ error: 'Deze uitnodiging is niet meer beschikbaar.' });
-  res.json({ ok: true });
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [invitations] = await connection.execute(
+      'SELECT id, email, member_id, member_created FROM invitations WHERE id = ? AND household_id = ? AND accepted_at IS NULL FOR UPDATE',
+      [req.params.id, req.user.household_id]
+    );
+    if (!invitations.length) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Deze uitnodiging is niet meer beschikbaar.' });
+    }
+    const invitation = invitations[0];
+    const [requesters] = await connection.execute(
+      'SELECT users.password_salt, users.password_hash, household_memberships.role FROM users JOIN household_memberships ON household_memberships.user_id = users.id WHERE users.id = ? AND household_memberships.household_id = ? FOR UPDATE',
+      [req.user.id, req.user.household_id]
+    );
+    if (!requesters.length || requesters[0].role === 'child') {
+      await connection.rollback();
+      return res.status(403).json({ error: 'Alleen ouders kunnen uitnodigingen intrekken.' });
+    }
+    let removedMember = false;
+    if (invitation.member_created) {
+      const { password, revision } = req.body || {};
+      if (typeof password !== 'string' || Buffer.byteLength(password, 'utf8') > 1024 || !Number.isSafeInteger(revision) || revision < 1) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Vul je eigen wachtwoord in en herlaad de gegevens.' });
+      }
+      const calculated = await scrypt(password, requesters[0].password_salt, 64);
+      if (!timingSafeEqual(calculated, Buffer.from(requesters[0].password_hash, 'hex'))) {
+        await connection.rollback();
+        return res.status(401).json({ error: 'Je wachtwoord is onjuist.' });
+      }
+      const [households] = await connection.execute('SELECT data, revision FROM households WHERE id = ? FOR UPDATE', [req.user.household_id]);
+      if (!households.length || Number(households[0].revision) !== revision) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'De gegevens zijn ondertussen op een ander apparaat gewijzigd. Herlaad en probeer opnieuw.' });
+      }
+      const data = JSON.parse(households[0].data);
+      const member = data.members.find(item => item.id === invitation.member_id);
+      if (member) {
+        const [linked] = await connection.execute(
+          'SELECT users.id FROM users JOIN household_memberships ON household_memberships.user_id = users.id WHERE users.email = ? AND household_memberships.household_id = ? FOR UPDATE',
+          [invitation.email, req.user.household_id]
+        );
+        const [otherInvitations] = await connection.execute(
+          'SELECT id FROM invitations WHERE household_id = ? AND member_id = ? AND id <> ? AND accepted_at IS NULL AND expires_at > UTC_TIMESTAMP() FOR UPDATE',
+          [req.user.household_id, invitation.member_id, invitation.id]
+        );
+        if (typeof member.email !== 'string' || member.email.trim().toLowerCase() !== invitation.email.toLowerCase() || linked.length || otherInvitations.length) {
+          await connection.rollback();
+          return res.status(409).json({ error: 'Het gekoppelde gezinslid is gewijzigd of heeft een andere koppeling. Controleer het gezinslid voordat je de uitnodiging intrekt.' });
+        }
+        await connection.execute('UPDATE households SET data = ?, revision = revision + 1 WHERE id = ?', [
+          JSON.stringify(removeHouseholdMember(data, member.id)), req.user.household_id
+        ]);
+        removedMember = true;
+      }
+    }
+    await connection.execute('DELETE FROM invitations WHERE id = ? AND household_id = ? AND accepted_at IS NULL', [invitation.id, req.user.household_id]);
+    await connection.commit();
+    res.json({ ok: true, removedMember });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 });
 
 router.post('/api/logout', authenticate, async (req, res) => {
@@ -1528,6 +1607,9 @@ async function start() {
   const [invitationColumns] = await pool.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'invitations'");
   if (!invitationColumns.some(column => column.COLUMN_NAME === 'member_id')) {
     await pool.query('ALTER TABLE invitations ADD COLUMN member_id TEXT NULL AFTER role');
+  }
+  if (!invitationColumns.some(column => column.COLUMN_NAME === 'member_created')) {
+    await pool.query('ALTER TABLE invitations ADD COLUMN member_created TINYINT(1) NOT NULL DEFAULT 0 AFTER member_id');
   }
   const [unassignedUsers] = await pool.execute('SELECT id, data, revision FROM users WHERE household_id IS NULL');
   for (const user of unassignedUsers) {

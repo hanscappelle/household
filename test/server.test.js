@@ -146,7 +146,7 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
     method: 'PUT', cookie: parent.cookie, body: { data: repairState.data, revision: repairState.revision }
   })).status, 200);
 
-  const inviteBody = { email: emails[1], role: 'child', memberName: 'Sanne' };
+  const inviteBody = { email: emails[1], role: 'child', memberName: 'Sanne', birthDate: '2010-05-04' };
   assert.equal((await request('/api/invitations', { method: 'POST', body: inviteBody })).status, 401);
   const beforeInvitation = smtp.messages.length;
   const invite = await request('/api/invitations', { method: 'POST', cookie: parent.cookie, body: inviteBody });
@@ -156,6 +156,7 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
   const pendingState = (await request('/api/state', { cookie: parent.cookie })).json.data;
   const childProfile = pendingState.members.find(member => member.email === emails[1]);
   assert.equal(childProfile.name, 'Sanne');
+  assert.equal(childProfile.birthDate, '2010-05-04');
   const message = decodeQuotedPrintable(smtp.messages.at(-1));
   assert.ok(message.includes(`To: ${emails[1]}`));
   assert.ok(message.includes(`${origin}${basePath}/?uitnodiging=${invite.json.token}`));
@@ -242,7 +243,9 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
   assert.ok(pending);
   const failedProfile = (await request('/api/state', { cookie: parent.cookie })).json.data.members.find(member => member.email === emails[3]);
   assert.equal(failedProfile.name, 'Ouder 3');
-  assert.equal((await request(`/api/invitations/${pending.id}`, { method: 'DELETE', cookie: parent.cookie })).status, 200);
+  const beforeRevoke = (await request('/api/state', { cookie: parent.cookie })).json;
+  assert.equal((await request(`/api/invitations/${pending.id}`, { method: 'DELETE', cookie: parent.cookie, body: { revision: beforeRevoke.revision, password: 'wrong-password' } })).status, 401);
+  assert.equal((await request(`/api/invitations/${pending.id}`, { method: 'DELETE', cookie: parent.cookie, body: { revision: beforeRevoke.revision, password: credentials.password } })).status, 200);
   assert.equal((await request(`/api/invitations/${failed.json.token}`)).status, 404);
   const retry = await request('/api/invitations', {
     method: 'POST', cookie: parent.cookie, body: { email: emails[3], role: 'parent', memberId: null }
@@ -250,7 +253,7 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
   assert.equal(retry.status, 201);
   const retryProfiles = (await request('/api/state', { cookie: parent.cookie })).json.data.members.filter(member => member.email === emails[3]);
   assert.equal(retryProfiles.length, 1);
-  assert.equal(retryProfiles[0].id, failedProfile.id);
+  assert.notEqual(retryProfiles[0].id, failedProfile.id);
 });
 
 test(`huishouden verwijderen op ${basePath || '/'}`, { skip: !configured, timeout: 60000 }, async t => {
@@ -347,7 +350,10 @@ test(`huishouden verwijderen op ${basePath || '/'}`, { skip: !configured, timeou
     method: 'POST', cookie: owner.cookie, body: { memberId: childMember.id, revision: memberState.revision - 1 }
   })).status, 409);
   assert.equal((await request('/api/household/members/remove', {
-    method: 'POST', cookie: owner.cookie, body: { memberId: childMember.id, revision: memberState.revision }
+    method: 'POST', cookie: owner.cookie, body: { memberId: childMember.id, revision: memberState.revision, password: 'wrong-password' }
+  })).status, 401);
+  assert.equal((await request('/api/household/members/remove', {
+    method: 'POST', cookie: owner.cookie, body: { memberId: childMember.id, revision: memberState.revision, password }
   })).status, 200);
   assert.equal((await request('/api/state', { cookie: account })).status, 401);
   assert.equal((await request('/api/state', { cookie: otherAccount })).status, 200);
@@ -359,7 +365,7 @@ test(`huishouden verwijderen op ${basePath || '/'}`, { skip: !configured, timeou
   memberState = (await request('/api/state', { cookie: owner.cookie })).json;
   const onlyMember = memberState.data.members.find(member => member.email === emails[3]);
   assert.equal((await request('/api/household/members/remove', {
-    method: 'POST', cookie: owner.cookie, body: { memberId: onlyMember.id, revision: memberState.revision }
+    method: 'POST', cookie: owner.cookie, body: { memberId: onlyMember.id, revision: memberState.revision, password }
   })).status, 200);
   assert.equal((await request('/api/state', { cookie: onlyAccount })).status, 401);
   assert.equal((await pool.execute('SELECT id FROM users WHERE email = ?', [emails[3]]))[0].length, 0);
@@ -908,10 +914,12 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.equal((await request(`/api/invitations/${revoked.json.token}`)).json.email, emails[4]);
   const pending = await request('/api/household', { cookie: first.cookie });
   assert.equal(pending.json.invitations.length, 1);
+  const beforeRevoke = (await request('/api/state', { cookie: first.cookie })).json;
   assert.equal((await request(`/api/invitations/${pending.json.invitations[0].id}`, {
-    method: 'DELETE', cookie: first.cookie
+    method: 'DELETE', cookie: first.cookie, body: { revision: beforeRevoke.revision, password: credentials.password }
   })).status, 200);
   assert.equal((await request(`/api/invitations/${revoked.json.token}`)).status, 404);
+  invitedState = await request('/api/state', { cookie: invited.cookie });
   const invitedChanged = structuredClone(invitedState.json.data);
   invitedChanged.groceries.push({ id: 'guest-test', name: 'Brood', done: false, urgent: false });
   invitedChanged.notes[0].description = 'Aangepast door een ander gezinslid';

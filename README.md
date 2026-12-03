@@ -130,15 +130,17 @@ de gegevens te kunnen exporteren.
 ### Gezinsleden en accounts
 
 Via **Bekijken** bij **Ons gezin** op het overzicht kun je gezinsleden
-beheren. Bij elk gezinslid kun je optioneel een geboortedatum opgeven. Kies
-bij het toevoegen een beschikbaar e-mailaccount of voeg het gezinslid zonder account toe.
-Voor een nieuw e-mailadres verstuur je eerst
-een uitnodiging. Een e-mailadres kan binnen het huishouden maar aan één
+beheren. Bij elk gezinslid kun je optioneel een geboortedatum opgeven. Vul
+bij het toevoegen optioneel een e-mailadres en de rol voor de login in. De app
+verstuurt dan een uitnodiging waarmee de ontvanger het adres bevestigt en een
+wachtwoord kiest of een bestaand account koppelt. Zonder e-mailadres is er geen
+login en wordt de gekozen rol niet opgeslagen. Een e-mailadres kan binnen het huishouden maar aan één
 gezinslid gekoppeld zijn. Bij het bewerken kan het profieladres niet worden gewijzigd.
 Ouders kunnen gezinsleden verwijderen, behalve hun eigen gezinsprofiel en
 het gezinslid dat gekoppeld is aan de gebruiker die het dashboard heeft aangemaakt.
 De toegang en toewijzingen in dit huishouden vervallen. Een gekoppeld account
 blijft bestaan als het bij een ander huishouden hoort, anders wordt het verwijderd.
+Je bevestigt het verwijderen van een gezinslid met je eigen wachtwoord.
 De app toont
 de leeftijd rekening houdend met de verjaardag; voor 29 februari is dat in
 een niet-schrikkeljaar vanaf 1 maart. Als alleen een eerder opgegeven
@@ -159,8 +161,10 @@ kun je de gemaakte link rechtstreeks delen. Ook na succesvolle verzending kun
 je de link kopiëren; deel hem alleen met de bedoelde ontvanger. De ontvanger stelt via die link
 een eigen wachtwoord in en krijgt een aparte login. Uitnodigingen zijn zeven
 dagen geldig en kunnen worden ingetrokken zolang ze niet zijn geaccepteerd.
-Het profiel blijft bestaan als de uitnodiging wordt ingetrokken of verloopt en
-kan afzonderlijk worden aangepast of verwijderd. Verwijder het profiel voordat
+Bij intrekken wordt het bij de uitnodiging aangemaakte profiel na bevestiging
+met je wachtwoord verwijderd, inclusief de toewijzingen. Bij oudere uitnodigingen
+waarvan niet bekend is of het profiel hiervoor is aangemaakt, blijft het profiel
+behouden. Bij verlopen blijft het profiel eveneens bestaan; verwijder het voordat
 je een nieuwe uitnodiging voor hetzelfde e-mailadres maakt.
 Alle accounts in het huishouden zien dezelfde gezinsgegevens. Een bestaand
 account kan aan meerdere huishoudens deelnemen; na aanmelden kies je het
