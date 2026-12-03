@@ -25,6 +25,7 @@
 @media(max-width:650px){.demo-banner,.shared-account-banner{margin-left:18px;margin-right:18px}}
 #auth-error{color:#ad4439}
 #invite-error,#household-invite-error,#password-reset-error{color:#ad4439}
+#household-deletion-description,#household-deletion-request-status{overflow-wrap:anywhere}
 .recovery{position:fixed;inset:0;z-index:100;background:rgba(20,35,25,.75)}
 .recovery .button{margin:8px 8px 0 0}
 body{margin:0;font-size:14px}
@@ -310,6 +311,8 @@ input:focus,select:focus{border-color:#85ad8d;box-shadow:0 0 0 3px #e9f2e9}
 .help-panel a:hover{color:#345a40}
 .household-access{margin-top:32px;max-width:760px}
 .household-account-list{margin-bottom:15px}
+.household-account-list .family-row{flex-wrap:wrap}
+.household-account-list .family-row>div{flex:1 1 12rem}
 .invite-list-title{font-size:13px;margin:18px 0 4px}
 .invite-form{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:10px;margin-top:18px;padding-top:18px;border-top:1px solid #edf0eb}
 .invite-form label{font-size:11px;font-weight:700;color:#6e8072}

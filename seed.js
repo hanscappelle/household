@@ -122,6 +122,30 @@ function removeAppointmentMember(appointment, memberId) {
   ) } };
 }
 
+function removeHouseholdMember(data, memberId) {
+  const tasks = data.tasks.map(task => {
+    const updated = normalizeTask(structuredClone(task));
+    if (updated.schedules) updated.schedules = updated.schedules.map(normalizeTask);
+    for (const part of updated.schedules ? [updated, ...updated.schedules] : [updated]) {
+      part.memberIds = part.memberIds.filter(id => id !== memberId);
+      part.memberId = part.memberIds[0] || '';
+      for (const assignments of [part.dailyAssignments, part.weeklyAssignments]) {
+        for (const key of Object.keys(assignments)) {
+          assignments[key] = assignments[key].filter(id => id !== memberId);
+        }
+      }
+    }
+    return updated;
+  });
+  return {
+    ...data,
+    members: data.members.filter(member => member.id !== memberId),
+    tasks,
+    appointments: (data.appointments || []).map(item => removeAppointmentMember(item, memberId)),
+    mealIdeas: (data.mealIdeas || []).map(idea => ({ ...idea, wishedBy: idea.wishedBy.filter(id => id !== memberId) }))
+  };
+}
+
 function appointmentDateValid(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number(value.slice(0, 4)) < 100) return false;
   const date = new Date(`${value}T00:00:00Z`);
@@ -277,5 +301,5 @@ function mergeHouseholdState(base, local, remote) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { SEED_MEMBERS, SEED_TASKS, SEED_MEAL_IDEAS, normalizeTask, validTaskAssignments, validAppointments, appointmentMemberIds, removeAppointmentMember, appointmentOnDate, appointmentOccurrences, mergeHouseholdState };
+  module.exports = { SEED_MEMBERS, SEED_TASKS, SEED_MEAL_IDEAS, normalizeTask, validTaskAssignments, validAppointments, appointmentMemberIds, removeAppointmentMember, removeHouseholdMember, appointmentOnDate, appointmentOccurrences, mergeHouseholdState };
 }

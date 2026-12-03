@@ -4,10 +4,10 @@ const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const mysql = require('mysql2/promise');
 const nodemailer = require('nodemailer');
-const { randomBytes, scrypt: scryptCallback, timingSafeEqual, createHash } = require('node:crypto');
+const { randomBytes, randomUUID, scrypt: scryptCallback, timingSafeEqual, createHash } = require('node:crypto');
 const { promisify, isDeepStrictEqual } = require('node:util');
 const path = require('node:path');
-const { SEED_MEMBERS, SEED_TASKS, SEED_MEAL_IDEAS, validAppointments } = require('./seed');
+const { SEED_MEMBERS, SEED_TASKS, SEED_MEAL_IDEAS, validAppointments, removeHouseholdMember } = require('./seed');
 const { registerCreatedItems } = require('./creation-metadata');
 const { childChangesAllowed } = require('./child-permissions');
 
@@ -297,6 +297,23 @@ const initialState = () => ({
   customization: { ...defaultCustomization }
 });
 
+function newHouseholdState(email) {
+  let data = initialState();
+  for (const member of data.members.slice(1)) data = removeHouseholdMember(data, member.id);
+  data.members[0] = { ...data.members[0], name: 'Ouder 1', email };
+  return data;
+}
+
+function addInvitedMember(data, email, role) {
+  const label = role === 'child' ? 'Kind' : 'Ouder';
+  const names = new Set(data.members.map(member => member.name.toLowerCase()));
+  let number = 1;
+  while (names.has(`${label} ${number}`.toLowerCase())) number++;
+  const member = { id: randomUUID(), name: `${label} ${number}`, birthDate: null, email, createdAt: new Date().toISOString().slice(0, 10) };
+  data.members.push(member);
+  return member;
+}
+
 async function createHousehold(userId, connection, data = initialState(), revision = 1) {
   const [result] = await connection.execute('INSERT INTO households (owner_user_id, data, revision) VALUES (?, ?, ?)', [userId, JSON.stringify(data), revision]);
   await connection.execute("UPDATE users SET household_id = ?, household_role = 'owner' WHERE id = ?", [result.insertId, userId]);
@@ -336,7 +353,7 @@ router.post('/api/register', authLimit, async (req, res) => {
     await connection.beginTransaction();
     const [result] = await connection.execute('INSERT INTO users (email, password_salt, password_hash, data, revision, email_verified) VALUES (?, ?, ?, ?, 1, 0)', [email, salt, passwordHash, JSON.stringify(initialState())]);
     userId = result.insertId;
-    await createHousehold(userId, connection);
+    await createHousehold(userId, connection, newHouseholdState(email));
     await connection.commit();
   } catch (error) {
     await connection.rollback();
@@ -618,28 +635,60 @@ router.post('/api/invitations', authenticate, async (req, res) => {
     return res.status(400).json({ error: 'Vul een geldig e-mailadres en een rol in.' });
   }
   if (req.user.household_role === 'child') return res.status(403).json({ error: 'Alleen ouders kunnen gezinsleden uitnodigen.' });
-  if (memberId) {
-    const [households] = await pool.execute('SELECT data FROM households WHERE id = ?', [req.user.household_id]);
-    const household = JSON.parse(households[0].data);
-    if (!household.members.some(member => member.id === memberId)) {
+  const token = randomBytes(32).toString('base64url');
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [households] = await connection.execute('SELECT data FROM households WHERE id = ? FOR UPDATE', [req.user.household_id]);
+    if (!households.length) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'Dit huishouden bestaat niet meer.' });
+    }
+    const data = JSON.parse(households[0].data);
+    const [existing] = await connection.execute(
+      'SELECT users.id FROM users JOIN household_memberships ON household_memberships.user_id = users.id WHERE users.email = ? AND household_memberships.household_id = ?',
+      [email, req.user.household_id]
+    );
+    if (existing.length) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'Dit account hoort al bij dit huishouden.' });
+    }
+    const [pending] = await connection.execute('SELECT id FROM invitations WHERE household_id = ? AND email = ? AND accepted_at IS NULL AND expires_at > UTC_TIMESTAMP()', [req.user.household_id, email]);
+    if (pending.length) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'Voor dit e-mailadres staat al een uitnodiging open.' });
+    }
+    let member = memberId ? data.members.find(item => item.id === memberId) :
+      data.members.find(item => typeof item.email === 'string' && item.email.toLowerCase() === email);
+    if (memberId && !member) {
+      await connection.rollback();
       return res.status(400).json({ error: 'Kies een bestaand gezinslid of nodig een nieuw gezinslid uit.' });
     }
-  }
-  const [existing] = await pool.execute('SELECT id FROM users WHERE email = ?', [email]);
-  if (existing.length) {
-    const [membership] = await pool.execute(
-      'SELECT user_id FROM household_memberships WHERE user_id = ? AND household_id = ?',
-      [existing[0].id, req.user.household_id]
+    if (member && member.email && member.email.toLowerCase() !== email) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'Dit gezinslid heeft al een ander e-mailadres. Pas dit eerst aan bij het gezinslid.' });
+    }
+    if (member && data.members.some(item => item.id !== member.id && typeof item.email === 'string' && item.email.toLowerCase() === email)) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'Dit e-mailadres is al aan een ander gezinslid gekoppeld.' });
+    }
+    if (member) {
+      member.email = email;
+    } else {
+      member = addInvitedMember(data, email, role);
+    }
+    await connection.execute('UPDATE households SET data = ?, revision = revision + 1 WHERE id = ?', [JSON.stringify(data), req.user.household_id]);
+    await connection.execute(
+      'INSERT INTO invitations (token_hash, household_id, email, role, member_id, invited_by_user_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY))',
+      [hashToken(token), req.user.household_id, email, role, member.id, req.user.id]
     );
-    if (membership.length) return res.status(409).json({ error: 'Dit account hoort al bij dit huishouden.' });
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
-  const [pending] = await pool.execute('SELECT id FROM invitations WHERE household_id = ? AND email = ? AND accepted_at IS NULL AND expires_at > UTC_TIMESTAMP()', [req.user.household_id, email]);
-  if (pending.length) return res.status(409).json({ error: 'Voor dit e-mailadres staat al een uitnodiging open.' });
-  const token = randomBytes(32).toString('base64url');
-  await pool.execute(
-    'INSERT INTO invitations (token_hash, household_id, email, role, member_id, invited_by_user_id, expires_at) VALUES (?, ?, ?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY))',
-    [hashToken(token), req.user.household_id, email, role, memberId || null, req.user.id]
-  );
   const invitationUrl = new URL(basePath ? `${basePath}/` : '/', origin.origin);
   invitationUrl.searchParams.set('uitnodiging', token);
   try {
@@ -754,6 +803,10 @@ router.post('/api/invitations/accept', authLimit, async (req, res) => {
         await connection.rollback();
         return res.status(409).json({ error: 'Het gekozen gezinslid bestaat niet meer.' });
       }
+      if (member.email && member.email.toLowerCase() !== invitation.email.toLowerCase()) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Het e-mailadres van het gekozen gezinslid is gewijzigd. Vraag een nieuwe uitnodiging aan.' });
+      }
       member.email = invitation.email;
       await connection.execute('UPDATE households SET data = ?, revision = revision + 1 WHERE id = ?', [JSON.stringify(data), householdId]);
     }
@@ -772,10 +825,10 @@ router.post('/api/invitations/accept', authLimit, async (req, res) => {
 
 router.get('/api/household', authenticate, async (req, res) => {
   const [members] = await pool.execute(
-    "SELECT users.id, users.email, household_memberships.role FROM household_memberships JOIN users ON users.id = household_memberships.user_id WHERE household_memberships.household_id = ? ORDER BY FIELD(household_memberships.role, 'owner', 'partner', 'child'), users.email",
+    "SELECT users.id, users.email, household_memberships.role, EXISTS (SELECT 1 FROM households WHERE owner_user_id = users.id) AS ownsHousehold FROM household_memberships JOIN users ON users.id = household_memberships.user_id WHERE household_memberships.household_id = ? ORDER BY FIELD(household_memberships.role, 'owner', 'partner', 'child'), users.email",
     [req.user.household_id]
   );
-  const [households] = await pool.execute('SELECT notification_recipient_ids FROM households WHERE id = ?', [req.user.household_id]);
+  const [households] = await pool.execute('SELECT owner_user_id, notification_recipient_ids FROM households WHERE id = ?', [req.user.household_id]);
   const notificationRecipients = households[0].notification_recipient_ids == null
     ? members.filter(member => member.role !== 'child').map(member => String(member.id))
     : JSON.parse(households[0].notification_recipient_ids);
@@ -784,11 +837,200 @@ router.get('/api/household', authenticate, async (req, res) => {
     [req.user.household_id]
   );
   res.json({
-    members: members.map(member => ({ ...member, canReset: req.user.household_role !== 'child' && member.id !== req.user.id })),
+    householdId: String(req.user.household_id),
+    members: members.map(({ ownsHousehold, ...member }) => ({
+      ...member,
+      canReset: req.user.household_role !== 'child' && member.id !== req.user.id,
+      canDeleteAccount: req.user.household_role !== 'child' && member.id !== req.user.id && !ownsHousehold
+    })),
     invitations,
     canInvite: req.user.household_role !== 'child',
+    canDelete: String(households[0].owner_user_id) === String(req.user.id),
     notificationRecipients
   });
+});
+
+router.post('/api/account-deletions', authenticate, authLimit, async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (!emailValid(email)) return res.status(400).json({ error: 'Vul een geldig e-mailadres in.' });
+  if (req.user.household_role === 'child') return res.status(403).json({ error: 'Alleen volwassenen kunnen accounts verwijderen.' });
+  const [targets] = await pool.execute(
+    'SELECT users.id, EXISTS (SELECT 1 FROM households WHERE owner_user_id = users.id) AS ownsHousehold FROM users JOIN household_memberships ON household_memberships.user_id = users.id WHERE users.email = ? AND household_memberships.household_id = ?',
+    [email, req.user.household_id]
+  );
+  if (!targets.length) return res.status(404).json({ error: 'Dit account is niet gevonden in je huishouden.' });
+  if (String(targets[0].id) === String(req.user.id)) return res.status(400).json({ error: 'Je kunt niet je eigen account via deze actie verwijderen.' });
+  if (targets[0].ownsHousehold) return res.status(409).json({ error: 'Dit account heeft een eigen huishouden. De eigenaar moet dat huishouden eerst zelf verwijderen.' });
+  let mailer;
+  try {
+    mailer = getMailTransport();
+  } catch (error) {
+    console.error('SMTP-configuratie controleren mislukt:', error);
+    return res.status(503).json({ error: 'E-mail is niet geconfigureerd of de SMTP-instellingen zijn ongeldig.' });
+  }
+  const token = randomBytes(32).toString('base64url');
+  await pool.execute(
+    'INSERT INTO account_deletions (token_hash, household_id, requester_id, target_id, expires_at) VALUES (?, ?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR))',
+    [hashToken(token), req.user.household_id, req.user.id, targets[0].id]
+  );
+  const url = new URL(basePath ? `${basePath}/` : '/', origin.origin);
+  url.searchParams.set('account-verwijderen', token);
+  try {
+    await mailer.sendMail({
+      from: process.env.SMTP_FROM,
+      to: req.user.email,
+      subject: 'Bevestig het verwijderen van een gezinsaccount',
+      text: `Je hebt gevraagd om het account ${email} definitief te verwijderen. De login, alle sessies en gekoppelde gezinsprofielen in alle huishoudens verdwijnen. De huishoudens blijven bestaan, maar toewijzingen aan deze profielen worden verwijderd. Bestaande back-ups blijven bestaan.\n\nOpen binnen een uur deze persoonlijke link en bevestig met je eigen wachtwoord:\n${url}\n\nHeb je dit niet aangevraagd? Negeer deze e-mail.`,
+      html: `<p>Je hebt gevraagd om het account ${escapeEmailHtml(email)} definitief te verwijderen. De login, alle sessies en gekoppelde gezinsprofielen in alle huishoudens verdwijnen. De huishoudens blijven bestaan, maar toewijzingen aan deze profielen worden verwijderd. Bestaande back-ups blijven bestaan.</p><p><a href="${url}">Bevestig binnen een uur met je eigen wachtwoord</a>.</p><p>Heb je dit niet aangevraagd? Negeer deze e-mail.</p>`
+    });
+  } catch (error) {
+    console.error('Bevestigingsmail voor account verwijderen mislukt:', error);
+    try {
+      await pool.execute('DELETE FROM account_deletions WHERE token_hash = ?', [hashToken(token)]);
+    } catch (cleanupError) {
+      console.error('Accountverwijderlink intrekken mislukt:', cleanupError);
+      return res.status(500).json({ error: 'De mail kon niet worden verzonden en de link kon niet veilig worden ingetrokken. Neem contact op met de beheerder.' });
+    }
+    return res.status(502).json({ error: 'De bevestigingsmail kon niet worden verzonden. Probeer het later opnieuw.' });
+  }
+  res.status(202).json({ sent: true });
+});
+
+router.get('/api/account-deletions/:token', authLimit, async (req, res) => {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(req.params.token)) return res.status(404).json({ error: 'Deze bevestigingslink is ongeldig of verlopen.' });
+  const [rows] = await pool.execute(
+    'SELECT requester.email AS requester_email, target.email AS target_email FROM account_deletions JOIN users AS requester ON requester.id = account_deletions.requester_id JOIN users AS target ON target.id = account_deletions.target_id WHERE account_deletions.token_hash = ? AND account_deletions.expires_at > UTC_TIMESTAMP()',
+    [hashToken(req.params.token)]
+  );
+  if (!rows.length) return res.status(404).json({ error: 'Deze bevestigingslink is ongeldig of verlopen.' });
+  res.json({ requesterEmail: rows[0].requester_email, targetEmail: rows[0].target_email });
+});
+
+router.post('/api/account-deletions/complete', authLimit, async (req, res) => {
+  const { token, password } = req.body || {};
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
+      typeof password !== 'string' || Buffer.byteLength(password, 'utf8') > 1024) {
+    return res.status(400).json({ error: 'De bevestigingslink of het wachtwoord is ongeldig.' });
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      'SELECT account_deletions.household_id, account_deletions.requester_id, account_deletions.target_id, requester.password_salt, requester.password_hash, target.email AS target_email FROM account_deletions JOIN users AS requester ON requester.id = account_deletions.requester_id JOIN users AS target ON target.id = account_deletions.target_id WHERE account_deletions.token_hash = ? AND account_deletions.expires_at > UTC_TIMESTAMP() FOR UPDATE',
+      [hashToken(token)]
+    );
+    if (!rows.length) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Deze bevestigingslink is ongeldig of verlopen.' });
+    }
+    const request = rows[0];
+    const calculated = await scrypt(password, request.password_salt, 64);
+    if (!timingSafeEqual(calculated, Buffer.from(request.password_hash, 'hex'))) {
+      await connection.rollback();
+      return res.status(401).json({ error: 'Het wachtwoord van de aanvrager is onjuist.' });
+    }
+    const [requesters] = await connection.execute(
+      "SELECT role FROM household_memberships WHERE user_id = ? AND household_id = ? AND role <> 'child' FOR UPDATE",
+      [request.requester_id, request.household_id]
+    );
+    const [targets] = await connection.execute(
+      'SELECT user_id FROM household_memberships WHERE user_id = ? AND household_id = ? FOR UPDATE',
+      [request.target_id, request.household_id]
+    );
+    const [owned] = await connection.execute('SELECT id FROM households WHERE owner_user_id = ? FOR UPDATE', [request.target_id]);
+    if (!requesters.length || !targets.length || owned.length || String(request.requester_id) === String(request.target_id)) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'Dit account kan niet meer worden verwijderd. Controleer het lidmaatschap en of het account een huishouden beheert.' });
+    }
+    const [households] = await connection.execute(
+      'SELECT households.id, households.data, households.notification_recipient_ids FROM household_memberships JOIN households ON households.id = household_memberships.household_id WHERE household_memberships.user_id = ? ORDER BY households.id FOR UPDATE',
+      [request.target_id]
+    );
+    for (const household of households) {
+      let data = JSON.parse(household.data);
+      const members = data.members.filter(member => typeof member.email === 'string' && member.email.toLowerCase() === request.target_email.toLowerCase());
+      for (const member of members) data = removeHouseholdMember(data, member.id);
+      const recipients = household.notification_recipient_ids == null ? null :
+        JSON.stringify(JSON.parse(household.notification_recipient_ids).filter(id => String(id) !== String(request.target_id)));
+      await connection.execute('UPDATE households SET data = ?, revision = revision + 1, notification_recipient_ids = ? WHERE id = ?', [
+        JSON.stringify(data), recipients, household.id
+      ]);
+    }
+    await connection.execute('DELETE FROM users WHERE id = ?', [request.target_id]);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  res.json({ ok: true });
+});
+
+router.post('/api/household-deletions', authenticate, authLimit, async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const password = req.body?.password;
+  const householdId = req.body?.householdId;
+  if (!emailValid(email) || typeof password !== 'string' || !password || Buffer.byteLength(password, 'utf8') > 1024 ||
+      typeof householdId !== 'string' || !/^[1-9]\d{0,19}$/.test(householdId)) {
+    return res.status(400).json({ error: 'Vul een geldig e-mailadres en wachtwoord in.' });
+  }
+  if (householdId !== String(req.user.household_id)) {
+    return res.status(409).json({ error: 'Het actieve huishouden is gewijzigd. Herlaad de pagina en probeer opnieuw.' });
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      'SELECT households.id AS household_id, users.id AS owner_id, users.email, users.password_salt, users.password_hash FROM households JOIN users ON users.id = households.owner_user_id WHERE households.id = ? FOR UPDATE',
+      [req.user.household_id]
+    );
+    if (!rows.length) {
+      await connection.rollback();
+      return res.status(403).json({ error: 'Alleen de oorspronkelijke eigenaar kan dit huishouden verwijderen.' });
+    }
+    const request = rows[0];
+    if (String(request.owner_id) !== String(req.user.id)) {
+      await connection.rollback();
+      return res.status(403).json({ error: 'Alleen de oorspronkelijke eigenaar kan dit huishouden verwijderen.' });
+    }
+    const calculated = await scrypt(password, request.password_salt, 64);
+    if (email !== request.email.toLowerCase() || !timingSafeEqual(calculated, Buffer.from(request.password_hash, 'hex'))) {
+      await connection.rollback();
+      return res.status(401).json({ error: 'Het e-mailadres of wachtwoord van de eigenaar is onjuist.' });
+    }
+    const [members] = await connection.execute(
+      'SELECT users.id, users.email FROM household_memberships JOIN users ON users.id = household_memberships.user_id WHERE household_memberships.household_id = ? ORDER BY users.id FOR UPDATE',
+      [request.household_id]
+    );
+    const accountsToDelete = [];
+    for (const member of members) {
+      const [alternatives] = await connection.execute(
+        'SELECT household_id, role FROM household_memberships WHERE user_id = ? AND household_id <> ? ORDER BY household_id FOR UPDATE',
+        [member.id, request.household_id]
+      );
+      if (!alternatives.length) {
+        accountsToDelete.push(member.id);
+      } else {
+        await connection.execute(
+          'UPDATE users SET household_id = ?, household_role = ?, data = ?, revision = 1 WHERE id = ? AND household_id = ?',
+          [alternatives[0].household_id, alternatives[0].role, JSON.stringify(initialState()), member.id, request.household_id]
+        );
+      }
+    }
+    await connection.execute('DELETE FROM sessions WHERE household_id = ?', [request.household_id]);
+    await connection.execute('DELETE FROM households WHERE id = ? AND owner_user_id = ?', [request.household_id, request.owner_id]);
+    for (const userId of accountsToDelete) {
+      await connection.execute('DELETE FROM users WHERE id = ?', [userId]);
+    }
+    await connection.commit();
+    return res.json({ ok: true, ownerAccountDeleted: accountsToDelete.some(id => String(id) === String(request.owner_id)) });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 });
 
 router.put('/api/household/notification-recipients', authenticate, async (req, res) => {
@@ -858,6 +1100,22 @@ router.put('/api/state', authenticate, async (req, res) => {
   );
   if (!currentRows.length) return res.status(409).json({ error: 'De gegevens zijn ondertussen op een ander apparaat gewijzigd.' });
   const currentData = JSON.parse(currentRows[0].data);
+  const memberEmailGroups = members => {
+    const groups = new Map();
+    for (const member of members) {
+      if (typeof member?.email !== 'string' || !member.email.trim()) continue;
+      const email = member.email.trim().toLowerCase();
+      if (!groups.has(email)) groups.set(email, new Set());
+      groups.get(email).add(member.id);
+    }
+    return groups;
+  };
+  const previousEmails = memberEmailGroups(currentData.members);
+  for (const [email, ids] of memberEmailGroups(data.members)) {
+    if (ids.size > 1 && [...ids].some(id => !previousEmails.get(email)?.has(id))) {
+      return res.status(400).json({ error: 'Dit e-mailadres is al gekoppeld aan een ander gezinslid.' });
+    }
+  }
   const previousGroceriesById = new Map((currentData.groceries || []).map(item => [item.id, item]));
   const importantGroceries = data.groceries.filter(item =>
     item.urgent === true && (
@@ -1113,6 +1371,17 @@ async function start() {
     INDEX (user_id, used_at),
     INDEX (expires_at),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS account_deletions (
+    token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    household_id BIGINT UNSIGNED NOT NULL,
+    requester_id BIGINT UNSIGNED NOT NULL,
+    target_id BIGINT UNSIGNED NOT NULL,
+    expires_at DATETIME NOT NULL,
+    INDEX (household_id),
+    FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+    FOREIGN KEY (requester_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (target_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB`);
   const [invitationColumns] = await pool.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'invitations'");
   if (!invitationColumns.some(column => column.COLUMN_NAME === 'member_id')) {

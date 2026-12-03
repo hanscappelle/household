@@ -80,6 +80,37 @@
       </form>
     </div>
   </main>
+  <main class="auth-screen" id="household-deletion-screen" hidden>
+    <div class="panel auth-panel">
+      <h1>Huishouden verwijderen</h1>
+      <p id="household-deletion-description">Bevestig met het e-mailadres en wachtwoord van de oorspronkelijke eigenaar.</p>
+      <p id="household-deletion-warning"><strong>Alle gegevens van dit huishouden gaan definitief verloren. Alle leden verliezen toegang. Accounts van leden zonder ander huishouden, inclusief je eigen account als dat geldt, worden verwijderd. Andere huishoudens en bestaande back-ups blijven bestaan.</strong></p>
+      <form id="household-deletion-form">
+        <label for="household-deletion-email">E-mailadres van de oorspronkelijke eigenaar</label>
+        <input id="household-deletion-email" name="email" type="email" autocomplete="username" required maxlength="254">
+        <label for="household-deletion-password">Wachtwoord van de oorspronkelijke eigenaar</label>
+        <input id="household-deletion-password" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+        <div id="household-deletion-error" role="alert"></div>
+        <button class="button danger" type="submit">Huishouden definitief verwijderen</button>
+        <button class="button secondary" type="button" id="household-deletion-cancel">Annuleren</button>
+      </form>
+      <a class="text-button" id="household-deletion-return" href="./" hidden>Naar aanmelden</a>
+    </div>
+  </main>
+  <main class="auth-screen" id="account-deletion-screen" hidden>
+    <div class="panel auth-panel">
+      <h1>Gezinsaccount verwijderen</h1>
+      <p id="account-deletion-description">De bevestigingslink wordt gecontroleerd.</p>
+      <p id="account-deletion-warning"><strong>Het account, alle sessies en gekoppelde gezinsprofielen in alle huishoudens worden definitief verwijderd. De huishoudens blijven bestaan; bestaande back-ups worden niet verwijderd.</strong></p>
+      <form id="account-deletion-form">
+        <label for="account-deletion-password">Wachtwoord van de aanvrager</label>
+        <input id="account-deletion-password" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+        <div id="account-deletion-error" role="alert"></div>
+        <button class="button danger" type="submit">Account definitief verwijderen</button>
+      </form>
+      <a class="text-button" id="account-deletion-return" href="./" hidden>Naar aanmelden</a>
+    </div>
+  </main>
   <div class="app" id="app" hidden>
     <aside class="sidebar">
       <a class="brand" href="#overzicht" aria-label="Ons huishouden, naar overzicht">

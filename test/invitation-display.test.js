@@ -8,10 +8,10 @@ const vm = require('node:vm');
 const app = readFileSync(require.resolve('../app'), 'utf8');
 const renderFamilySource = app.slice(app.indexOf('function renderFamily()'), app.indexOf('function renderGroceries()'));
 
-function renderFamily({ sent, child = false, demo = false }) {
+function renderFamily({ sent, child = false, demo = false, members = [] }) {
   const context = vm.createContext({
     state: { members: [], tasks: [] },
-    householdInfo: { members: [], invitations: [], canInvite: !child },
+    householdInfo: { members, invitations: [], canInvite: !child },
     accountEmail: 'owner@example.test',
     demoMode: demo,
     isChild: () => child,
@@ -21,9 +21,19 @@ function renderFamily({ sent, child = false, demo = false }) {
     passwordResetSentEmail: '',
     escapeHtml: value => String(value)
   });
+
   vm.runInContext(renderFamilySource, context);
   return context.renderFamily();
 }
+
+test('account deletion is offered only for eligible accounts', () => {
+  const html = renderFamily({ sent: true, members: [
+    { email: 'member@example.test', role: 'parent', canDeleteAccount: true },
+    { email: 'owner@example.test', role: 'owner', canDeleteAccount: false }
+  ] });
+  assert.match(html, /data-action="request-account-deletion" data-email="member@example\.test"/);
+  assert.doesNotMatch(html, /data-action="request-account-deletion" data-email="owner@example\.test"/);
+});
 
 test('invitation page confirms email submission and keeps the shareable link', () => {
   const html = renderFamily({ sent: true });

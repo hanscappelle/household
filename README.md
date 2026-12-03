@@ -15,13 +15,10 @@ Android App: <https://play.google.com/store/apps/details?id=be.hcpl.android.bubb
 
 ### Eerste keer gebruiken
 
-Bij een nieuw account bevat de app fictieve voorbeeldgegevens: Mama, Papa en
-Kind, zonder geboortedatums, enkele huishoudelijke taken met een
-voorbeeldplanning en enkele gerechten voor kookinspiratie. Je kunt deze
-gegevens aanpassen of verwijderen.
-Vul bij je eigen gezinslid onder **Ons gezin** hetzelfde e-mailadres in als
-waarmee je inlogt. De naam van dat gezinslid verschijnt dan bovenaan; zonder
-koppeling staat daar **Gezinslid**.
+Een nieuw huishouden begint met het profiel **Ouder 1**, gekoppeld aan het
+e-mailadres van de aanmaker, en met enkele voorbeeldtaken en gerechten.
+De naam en voorbeeldgegevens kun je aanpassen. De demomodus gebruikt
+fictieve gezinsleden.
 
 ### Overzicht en taken
 
@@ -133,11 +130,13 @@ de gegevens te kunnen exporteren.
 ### Gezinsleden en accounts
 
 Via **Bekijken** bij **Ons gezin** op het overzicht kun je gezinsleden
-beheren. Bij elk gezinslid kun je optioneel een geboortedatum en e-mailadres
-invullen. Gebruik het e-mailadres waarmee diegene inlogt als het gezinslid
-een eigen account heeft; dit is een profielgegeven en koppelt accounts niet
-automatisch. Ouders kunnen gezinsleden verwijderen, behalve het gezinslid dat
-gekoppeld is aan de gebruiker die het dashboard heeft aangemaakt.
+beheren. Bij elk gezinslid kun je optioneel een geboortedatum opgeven. Kies
+een beschikbaar gezinsaccount of voeg het gezinslid zonder account toe.
+Voor een nieuw e-mailadres verstuur je eerst
+een uitnodiging. Een e-mailadres kan binnen het huishouden maar aan één
+gezinslid gekoppeld zijn. Een eerder ingevuld profieladres blijft behouden
+totdat je het zelf wijzigt. Ouders kunnen gezinsleden verwijderen, behalve
+het gezinslid dat gekoppeld is aan de gebruiker die het dashboard heeft aangemaakt.
 De app toont
 de leeftijd rekening houdend met de verjaardag; voor 29 februari is dat in
 een niet-schrikkeljaar vanaf 1 maart. Als alleen een eerder opgegeven
@@ -151,14 +150,17 @@ niet-schrikkeljaar op 1 maart. Verjaardagen tellen niet mee als taken.
 #### Uitnodigingen en rollen
 
 Op **Ons gezin** kun je ook gezinsleden uitnodigen voor hetzelfde dashboard.
-Selecteer desgewenst een bestaand gezinslid om het account na acceptatie aan
-dat profiel te koppelen, of kies **Nieuw gezinslid** en selecteer alleen de
-rol (ouder of kind). Vul het e-mailadres voor de login in; de app verstuurt de
+Selecteer desgewenst een bestaand gezinslid, of kies **Nieuw gezinslid** en
+selecteer de rol (ouder of kind). De app maakt direct een profiel met een
+beschikbaar volgnummer, bijvoorbeeld **Ouder 2** of **Kind 1**. Vul het
+e-mailadres voor de login in; de app verstuurt de
 uitnodigingslink per e-mail. Als verzenden mislukt, toont de app een melding en
 kun je de gemaakte link rechtstreeks delen. Ook na succesvolle verzending kun
 je de link kopiëren; deel hem alleen met de bedoelde ontvanger. De ontvanger stelt via die link
 een eigen wachtwoord in en krijgt een aparte login. Uitnodigingen zijn zeven
 dagen geldig en kunnen worden ingetrokken zolang ze niet zijn geaccepteerd.
+Het profiel blijft bestaan als de uitnodiging wordt ingetrokken of verloopt en
+kan afzonderlijk worden aangepast of verwijderd.
 Alle accounts in het huishouden zien dezelfde gezinsgegevens. Een bestaand
 account kan aan meerdere huishoudens deelnemen; na aanmelden kies je het
 huishouden dat je wilt openen. Alleen ouders
@@ -173,8 +175,8 @@ bestaande gezinsleden bewerken of verwijderen, maar wel een gezinslid toevoegen.
 Heeft de genodigde nog geen account, dan kiest die via de uitnodigingslink een
 wachtwoord. Heeft diegene al een account, dan wordt het huishouden aan dat
 account toegevoegd en blijft het bestaande wachtwoord behouden. Bij acceptatie
-wordt het e-mailadres van het gekozen profiel bijgewerkt naar het e-mailadres
-waarmee het account inlogt.
+wordt de login aan het profiel gekoppeld. Een profiel met een ander
+e-mailadres moet eerst worden aangepast voordat het gekozen kan worden.
 
 #### Wachtwoord beheren
 
@@ -345,6 +347,50 @@ volgende herhalingen blijft ongewijzigd. Bovenaan de app verschijnt een
 melding zolang de optie actief is. Ouders kunnen in hetzelfde vak
 **Spreekknoppen ook tonen voor volwassenen** aan- of uitzetten; kindaccounts
 houden hun spreekknoppen.
+
+#### Huishouden verwijderen
+
+Alleen de oorspronkelijke eigenaar kan onder **Instellingen → Huishouden
+verwijderen** het huishouden verwijderen. Na de waarschuwing bevestigt de
+eigenaar dit met het eigen e-mailadres en wachtwoord en een laatste
+bevestigingsvraag; er is geen bevestigingsmail nodig. Alle huishoudgegevens gaan definitief verloren en
+alle leden verliezen de toegang.
+
+Accounts van alle leden die daarna geen ander huishouden hebben, ook dat van
+de eigenaar, worden definitief verwijderd. Accounts met een ander huishouden
+en die andere huishoudens blijven bestaan; sessies in het verwijderde
+huishouden eindigen. Met een verwijderd e-mailadres kan later opnieuw een
+account worden aangemaakt, dat met nieuwe voorbeeldgegevens begint.
+Download indien nodig eerst een back-up: reeds gemaakte back-ups worden niet
+automatisch verwijderd.
+
+#### Privacy en de app verwijderen
+
+De server bewaart accountgegevens en huishoudgegevens; de andere accounts in
+het huishouden en de server- en databasebeheerder kunnen de gezinsgegevens
+inzien. Wachtwoorden worden gehasht opgeslagen. De browser of Android-app
+bewaart een sessie en enkele voorkeuren lokaal. E-mail wordt gebruikt voor
+accountacties en ingestelde meldingen. Bij **Recept zoeken** wordt de
+gerechtnaam naar Google gestuurd.
+
+Verwijder de Android-app via **Instellingen → Apps → Ons huishouden →
+Verwijderen**, of wis voor de website de sitegegevens in de browser. Daarmee
+worden het account en de servergegevens niet verwijderd. Voor het verwijderen
+van huishoudgegevens volgt de oorspronkelijke eigenaar de stappen hierboven.
+Accounts die daarna geen ander huishouden hebben worden verwijderd; andere
+accounts en huishoudens en bestaande back-ups blijven bestaan. Verwijder eigen
+back-upbestanden afzonderlijk.
+
+Een volwassene kan bij **Ons gezin → Gezinsaccounts** een ander account uit
+het huidige huishouden verwijderen. De aanvrager bevestigt dit via een
+persoonlijke e-mail binnen een uur, het eigen wachtwoord en een laatste
+bevestigingsvraag. De login,
+sessies en gezinsprofielen met het e-mailadres van dat account verdwijnen uit
+alle huishoudens. Die huishoudens en hun andere gegevens blijven bestaan;
+toewijzingen aan de verwijderde profielen worden verwijderd. Een account dat
+zelf een huishouden heeft aangemaakt kan niet op deze manier worden verwijderd:
+de eigenaar moet eerst het eigen huishouden verwijderen. Een verwijderd account
+kan later opnieuw worden aangemaakt.
 
 #### Back-ups
 

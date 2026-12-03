@@ -90,9 +90,9 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
     socketPath: process.env.DB_SOCKET || undefined,
     user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME
   });
-  const emails = Array.from({ length: 4 }, () => `${randomUUID()}@example.test`);
+  const emails = Array.from({ length: 5 }, () => `${randomUUID()}@example.test`);
   t.after(async () => {
-    await pool.execute('DELETE FROM users WHERE email IN (?, ?, ?, ?)', emails);
+    await pool.execute('DELETE FROM users WHERE email IN (?, ?, ?, ?, ?)', emails);
     await pool.end();
     server.kill();
     if (server.exitCode === null) await new Promise(resolve => server.once('exit', resolve));
@@ -119,14 +119,43 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
   assert.equal((await request('/api/email-verifications/complete', { method: 'POST', body: { token: verificationToken } })).status, 200);
   const parent = await request('/api/login', { method: 'POST', body: credentials });
   assert.equal(parent.status, 200);
+  const originalState = (await request('/api/state', { cookie: parent.cookie })).json.data;
+  assert.equal(originalState.members.length, 1);
+  assert.equal(originalState.members[0].name, 'Ouder 1');
+  assert.equal(originalState.members[0].email, emails[0]);
+  const initial = (await request('/api/state', { cookie: parent.cookie })).json;
+  const duplicate = structuredClone(initial.data);
+  duplicate.members.push({ id: 'duplicate', name: 'Ander', birthDate: null, email: ` ${emails[0].toUpperCase()} ` });
+  const duplicateResult = await request('/api/state', {
+    method: 'PUT', cookie: parent.cookie, body: { data: duplicate, revision: initial.revision }
+  });
+  assert.equal(duplicateResult.status, 400);
+  assert.match(duplicateResult.json.error, /al gekoppeld/);
+  assert.equal((await request('/api/state', { cookie: parent.cookie })).json.data.members.length, 1);
+  const [ownerHouseholdRows] = await pool.execute('SELECT household_id FROM users WHERE email = ?', [emails[0]]);
+  const legacy = structuredClone(initial.data);
+  legacy.members.push({ id: 'legacy-duplicate', name: 'Oud profiel', birthDate: null, email: emails[0] });
+  await pool.execute('UPDATE households SET data = ? WHERE id = ?', [JSON.stringify(legacy), ownerHouseholdRows[0].household_id]);
+  const legacyState = (await request('/api/state', { cookie: parent.cookie })).json;
+  assert.equal((await request('/api/state', {
+    method: 'PUT', cookie: parent.cookie, body: { data: legacyState.data, revision: legacyState.revision }
+  })).status, 200);
+  const repairState = (await request('/api/state', { cookie: parent.cookie })).json;
+  repairState.data.members = repairState.data.members.filter(member => member.id !== 'legacy-duplicate');
+  assert.equal((await request('/api/state', {
+    method: 'PUT', cookie: parent.cookie, body: { data: repairState.data, revision: repairState.revision }
+  })).status, 200);
 
-  const inviteBody = { email: emails[1], role: 'child', memberId: 'member-3' };
+  const inviteBody = { email: emails[1], role: 'child', memberId: null };
   assert.equal((await request('/api/invitations', { method: 'POST', body: inviteBody })).status, 401);
   const beforeInvitation = smtp.messages.length;
   const invite = await request('/api/invitations', { method: 'POST', cookie: parent.cookie, body: inviteBody });
   assert.equal(invite.status, 201);
   assert.equal(invite.json.emailSent, true);
   assert.equal(smtp.messages.length, beforeInvitation + 1);
+  const pendingState = (await request('/api/state', { cookie: parent.cookie })).json.data;
+  const childProfile = pendingState.members.find(member => member.email === emails[1]);
+  assert.equal(childProfile.name, 'Kind 1');
   const message = decodeQuotedPrintable(smtp.messages.at(-1));
   assert.ok(message.includes(`To: ${emails[1]}`));
   assert.ok(message.includes(`${origin}${basePath}/?uitnodiging=${invite.json.token}`));
@@ -135,7 +164,9 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
   assert.equal((await request(`/api/invitations/${invite.json.token}`)).json.email, emails[1]);
   const child = await request('/api/invitations/accept', { method: 'POST', body: { token: invite.json.token, password: credentials.password } });
   assert.equal(child.status, 201);
-  assert.equal((await request('/api/state', { cookie: child.cookie })).json.data.members.find(member => member.id === 'member-3').email, emails[1]);
+  const childState = (await request('/api/state', { cookie: child.cookie })).json;
+  assert.equal(childState.role, 'child');
+  assert.equal(childState.data.members.find(member => member.id === childProfile.id).email, emails[1]);
   assert.equal((await request('/api/invitations', { method: 'POST', cookie: child.cookie, body: { email: emails[2], role: 'parent' } })).status, 403);
   assert.equal((await request(`/api/invitations/${invite.json.token}`)).status, 404);
 
@@ -152,23 +183,26 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
     method: 'POST', cookie: parent.cookie, body: { email: emails[2], role: 'parent', memberId: null }
   });
   assert.equal(existingAccountInvite.status, 201);
+  assert.equal((await request('/api/state', { cookie: parent.cookie })).json.data.members.find(member => member.email === emails[2]).name, 'Ouder 2');
   assert.equal((await request(`/api/invitations/${existingAccountInvite.json.token}`)).json.existingAccount, true);
   const linkedAccount = await request('/api/invitations/accept', {
     method: 'POST', body: { token: existingAccountInvite.json.token }
   });
   assert.equal(linkedAccount.status, 201);
   assert.ok(linkedAccount.cookie);
+  assert.equal((await request('/api/state', { cookie: linkedAccount.cookie })).json.role, 'parent');
 
   const householdChoice = await request('/api/login', { method: 'POST', body: existingCredentials });
   assert.equal(householdChoice.status, 200);
   assert.equal(householdChoice.cookie, undefined);
   assert.equal(householdChoice.json.households.length, 2);
   assert.ok(householdChoice.json.households.every(household => household.label));
+  const [invitedId, ownId] = householdChoice.json.households.map(household => household.id);
   const ownHousehold = await request('/api/login', {
-    method: 'POST', body: { ...existingCredentials, householdId: householdChoice.json.households[0].id }
+    method: 'POST', body: { ...existingCredentials, householdId: ownId }
   });
   const invitedHousehold = await request('/api/login', {
-    method: 'POST', body: { ...existingCredentials, householdId: householdChoice.json.households[1].id }
+    method: 'POST', body: { ...existingCredentials, householdId: invitedId }
   });
   assert.equal(ownHousehold.status, 200);
   assert.equal(invitedHousehold.status, 200);
@@ -178,7 +212,23 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
   assert.ok(invitedHouseholdEmails.includes(emails[2]));
   assert.equal((await request('/api/login', {
     method: 'POST', body: { ...existingCredentials, householdId: '99999999999999999999' }
-  })).status, 403);
+  })).status, 400);
+
+  const stateBeforeSelected = (await request('/api/state', { cookie: parent.cookie })).json;
+  stateBeforeSelected.data.members.push({ id: 'existing-profile', name: 'Bestaand', birthDate: null });
+  assert.equal((await request('/api/state', {
+    method: 'PUT', cookie: parent.cookie, body: { data: stateBeforeSelected.data, revision: stateBeforeSelected.revision }
+  })).status, 200);
+  const selectedInvitation = await request('/api/invitations', {
+    method: 'POST', cookie: parent.cookie, body: { email: emails[4], role: 'child', memberId: 'existing-profile' }
+  });
+  assert.equal(selectedInvitation.status, 201);
+  const selectedState = (await request('/api/state', { cookie: parent.cookie })).json.data;
+  assert.equal(selectedState.members.find(member => member.id === 'existing-profile').email, emails[4]);
+  assert.equal(selectedState.members.filter(member => member.email === emails[4]).length, 1);
+  assert.equal((await request('/api/invitations', {
+    method: 'POST', cookie: parent.cookie, body: { email: emails[3], role: 'parent', memberId: 'existing-profile' }
+  })).status, 409);
 
   smtp.rejectNextMessage();
   const failed = await request('/api/invitations', {
@@ -190,8 +240,226 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
   const household = await request('/api/household', { cookie: parent.cookie });
   const pending = household.json.invitations.find(item => item.email === emails[3]);
   assert.ok(pending);
+  const failedProfile = (await request('/api/state', { cookie: parent.cookie })).json.data.members.find(member => member.email === emails[3]);
+  assert.equal(failedProfile.name, 'Ouder 3');
   assert.equal((await request(`/api/invitations/${pending.id}`, { method: 'DELETE', cookie: parent.cookie })).status, 200);
   assert.equal((await request(`/api/invitations/${failed.json.token}`)).status, 404);
+  const retry = await request('/api/invitations', {
+    method: 'POST', cookie: parent.cookie, body: { email: emails[3], role: 'parent', memberId: null }
+  });
+  assert.equal(retry.status, 201);
+  const retryProfiles = (await request('/api/state', { cookie: parent.cookie })).json.data.members.filter(member => member.email === emails[3]);
+  assert.equal(retryProfiles.length, 1);
+  assert.equal(retryProfiles[0].id, failedProfile.id);
+});
+
+test(`huishouden verwijderen op ${basePath || '/'}`, { skip: !configured, timeout: 60000 }, async t => {
+  const port = Number(process.env.TEST_PORT || 19877) + (basePath ? 1 : 0);
+  const origin = `http://127.0.0.1:${port}`;
+  const smtp = await startSmtpTestServer();
+  const pool = mysql.createPool({
+    host: process.env.DB_HOST, port: Number(process.env.DB_PORT || 3306),
+    socketPath: process.env.DB_SOCKET || undefined,
+    user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME
+  });
+  const emails = Array.from({ length: 5 }, () => `${randomUUID()}@example.test`);
+  const password = 'een-veilig-testwachtwoord';
+  let server;
+  let output;
+  async function startServer() {
+    output = '';
+    server = spawn(process.execPath, ['server.js'], {
+      cwd: require('node:path').join(__dirname, '..'),
+      env: {
+        ...process.env, APP_ORIGIN: origin, APP_BASE_PATH: basePath, IP: '127.0.0.1', PORT: String(port), TRUST_PROXY: '',
+        SMTP_HOST: '127.0.0.1', SMTP_PORT: String(smtp.port), SMTP_SECURE: 'false',
+        SMTP_USER: 'test@example.test', SMTP_PASSWORD: 'test-password', SMTP_FROM: 'household@example.test'
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    server.stdout.on('data', chunk => { output += chunk; });
+    server.stderr.on('data', chunk => { output += chunk; });
+    for (let i = 0; i < 100 && !output.includes('Server luistert'); i++) {
+      if (server.exitCode !== null) throw new Error(output);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.match(output, /Server luistert/);
+  }
+  async function stopServer() {
+    if (server && server.exitCode === null) {
+      server.kill();
+      await new Promise(resolve => server.once('exit', resolve));
+    }
+  }
+  t.after(async () => {
+    await stopServer();
+    await pool.execute('DELETE FROM users WHERE email IN (?, ?, ?, ?, ?)', emails);
+    await pool.end();
+    await smtp.close();
+  });
+  await startServer();
+  async function request(path, { method = 'GET', body, cookie } = {}) {
+    const headers = {};
+    if (method !== 'GET') headers.Origin = origin;
+    if (cookie) headers.Cookie = cookie;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const response = await fetch(origin + basePath + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: response.status, json: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] };
+  }
+  async function register(email) {
+    assert.equal((await request('/api/register', { method: 'POST', body: { email, password } })).status, 201);
+    const token = decodeQuotedPrintable(smtp.messages.at(-1)).match(/email-verification=([A-Za-z0-9_-]{43})/)?.[1];
+    assert.ok(token);
+    assert.equal((await request('/api/email-verifications/complete', { method: 'POST', body: { token } })).status, 200);
+    return request('/api/login', { method: 'POST', body: { email, password } });
+  }
+  async function invite(cookie, email, role = 'parent', newAccount = false, memberId = null) {
+    const created = await request('/api/invitations', { method: 'POST', cookie, body: { email, role, memberId } });
+    assert.equal(created.status, 201);
+    const accepted = await request('/api/invitations/accept', {
+      method: 'POST', body: { token: created.json.token, ...(newAccount ? { password } : {}) }
+    });
+    assert.equal(accepted.status, 201);
+    return accepted.cookie;
+  }
+  const owner = await register(emails[0]);
+  const otherOwner = await register(emails[1]);
+  const ownerHousehold = (await request('/api/household', { cookie: owner.cookie })).json;
+  assert.equal(ownerHousehold.canDelete, true);
+  const otherMember = await invite(owner.cookie, emails[1]);
+  assert.equal((await request('/api/household', { cookie: otherMember })).json.canDelete, false);
+  assert.equal((await request('/api/household-deletions', {
+    method: 'POST', cookie: otherMember, body: { householdId: ownerHousehold.householdId, email: emails[1], password }
+  })).status, 403);
+  assert.equal((await request('/api/household-deletions', { method: 'POST' })).status, 401);
+  assert.equal((await request('/api/account-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { email: emails[1] }
+  })).status, 409);
+
+  const account = await invite(owner.cookie, emails[4], 'child', true);
+  await invite(otherOwner.cookie, emails[4], 'child', false);
+  const [targetRows] = await pool.execute('SELECT id FROM users WHERE email = ?', [emails[4]]);
+  const targetId = targetRows[0].id;
+  await pool.execute('UPDATE households JOIN household_memberships ON household_memberships.household_id = households.id SET notification_recipient_ids = ? WHERE household_memberships.user_id = ?', [JSON.stringify([String(targetId)]), targetId]);
+  const [beforeAccountDeletion] = await pool.execute('SELECT households.id, households.revision FROM households JOIN household_memberships ON household_memberships.household_id = households.id WHERE household_memberships.user_id = ? ORDER BY households.id', [targetId]);
+  assert.equal((await request('/api/account-deletions', {
+    method: 'POST', body: { email: emails[4] }
+  })).status, 401);
+  assert.equal((await request('/api/account-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { email: emails[0] }
+  })).status, 400);
+  assert.equal((await request('/api/account-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { email: emails[3] }
+  })).status, 404);
+  assert.equal((await request('/api/account-deletions', {
+    method: 'POST', cookie: account, body: { email: emails[0] }
+  })).status, 403);
+  assert.equal((await request('/api/household', { cookie: owner.cookie })).json.members.find(member => member.email === emails[4]).canDeleteAccount, true);
+  smtp.rejectNextMessage();
+  assert.equal((await request('/api/account-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { email: emails[4] }
+  })).status, 502);
+  assert.equal((await request('/api/account-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { email: emails[4] }
+  })).status, 202);
+  const accountMail = decodeQuotedPrintable(smtp.messages.at(-1));
+  assert.ok(accountMail.includes(`To: ${emails[0]}`));
+  const accountToken = accountMail.match(/account-verwijderen=([A-Za-z0-9_-]{43})/)?.[1];
+  assert.ok(accountToken);
+  assert.equal((await request(`/api/account-deletions/${accountToken}`)).json.targetEmail, emails[4]);
+  assert.equal((await request('/api/account-deletions/complete', {
+    method: 'POST', body: { token: accountToken, password: 'verkeerd-wachtwoord' }
+  })).status, 401);
+  await pool.execute("UPDATE household_memberships JOIN users ON users.id = household_memberships.user_id SET household_memberships.role = 'child' WHERE users.email = ?", [emails[0]]);
+  assert.equal((await request('/api/account-deletions/complete', {
+    method: 'POST', body: { token: accountToken, password }
+  })).status, 409);
+  await pool.execute("UPDATE household_memberships JOIN users ON users.id = household_memberships.user_id SET household_memberships.role = 'owner' WHERE users.email = ?", [emails[0]]);
+  await pool.execute('UPDATE households JOIN users AS owner ON owner.id = households.owner_user_id JOIN users AS target ON target.email = ? SET households.owner_user_id = target.id WHERE owner.email = ?', [emails[4], emails[1]]);
+  assert.equal((await request('/api/account-deletions/complete', {
+    method: 'POST', body: { token: accountToken, password }
+  })).status, 409);
+  await pool.execute('UPDATE households JOIN users AS owner ON owner.email = ? JOIN users AS target ON target.id = households.owner_user_id SET households.owner_user_id = owner.id WHERE target.email = ?', [emails[1], emails[4]]);
+  assert.equal((await request('/api/account-deletions/complete', {
+    method: 'POST', body: { token: accountToken, password }
+  })).status, 200);
+  assert.equal((await request('/api/state', { cookie: account })).status, 401);
+  assert.equal((await request(`/api/account-deletions/${accountToken}`)).status, 404);
+  assert.equal((await request('/api/state', { cookie: owner.cookie })).json.data.members.some(member => member.email === emails[4]), false);
+  assert.equal((await request('/api/state', { cookie: otherOwner.cookie })).json.data.members.some(member => member.email === emails[4]), false);
+  for (const household of beforeAccountDeletion) {
+    const [rows] = await pool.execute('SELECT revision, notification_recipient_ids FROM households WHERE id = ?', [household.id]);
+    assert.equal(Number(rows[0].revision), Number(household.revision) + 1);
+    assert.deepEqual(JSON.parse(rows[0].notification_recipient_ids), []);
+  }
+  await stopServer();
+  await startServer();
+
+  assert.equal((await request('/api/household-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { householdId: ownerHousehold.householdId, email: emails[1], password }
+  })).status, 401);
+  assert.equal((await request('/api/household-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { householdId: ownerHousehold.householdId, email: emails[0], password: 'verkeerd-wachtwoord' }
+  })).status, 401);
+  assert.equal((await request('/api/household-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { householdId: ownerHousehold.householdId, email: emails[0] }
+  })).status, 400);
+  assert.equal((await request('/api/household-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { householdId: '999999999', email: emails[0], password }
+  })).status, 409);
+  assert.equal((await request('/api/state', { cookie: owner.cookie })).status, 200);
+  const child = await invite(owner.cookie, emails[2], 'child', true);
+  const pending = await request('/api/invitations', {
+    method: 'POST', cookie: owner.cookie, body: { email: emails[3], role: 'parent' }
+  });
+  assert.equal(pending.status, 201);
+  const [before] = await pool.execute('SELECT id FROM users WHERE email = ?', [emails[0]]);
+  const mailCount = smtp.messages.length;
+  const deleted = await request('/api/household-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { householdId: ownerHousehold.householdId, email: emails[0].toUpperCase(), password }
+  });
+  assert.equal(deleted.status, 200);
+  assert.equal(smtp.messages.length, mailCount);
+  assert.equal(deleted.json.ownerAccountDeleted, true);
+  assert.equal((await request('/api/state', { cookie: owner.cookie })).status, 401);
+  assert.equal((await request('/api/state', { cookie: child })).status, 401);
+  assert.equal((await request('/api/state', { cookie: otherOwner.cookie })).status, 200);
+  assert.equal((await request(`/api/invitations/${pending.json.token}`)).status, 404);
+  assert.equal((await request('/api/household-deletions', {
+    method: 'POST', cookie: owner.cookie, body: { householdId: ownerHousehold.householdId, email: emails[0], password }
+  })).status, 401);
+  const [remaining] = await pool.execute('SELECT email FROM users WHERE email IN (?, ?, ?) ORDER BY email', emails.slice(0, 3));
+  assert.deepEqual(remaining.map(user => user.email), [emails[1]]);
+  await stopServer();
+  await startServer();
+  const survivor = await request('/api/login', { method: 'POST', body: { email: emails[1], password } });
+  assert.equal(survivor.status, 200);
+  assert.equal((await request('/api/state', { cookie: survivor.cookie })).status, 200);
+  assert.equal((await request('/api/login', { method: 'POST', body: { email: emails[0], password } })).status, 401);
+  const newOwner = await register(emails[0]);
+  assert.equal(newOwner.status, 200);
+  const [after] = await pool.execute('SELECT id FROM users WHERE email = ?', [emails[0]]);
+  assert.notEqual(after[0].id, before[0].id);
+  const newState = await request('/api/state', { cookie: newOwner.cookie });
+  assert.equal(newState.status, 200);
+  assert.equal(newState.json.revision, 1);
+  assert.equal(newState.json.data.members.some(member => member.email === emails[2]), false);
+  await invite(survivor.cookie, emails[0]);
+  await pool.execute('UPDATE users SET data = ? WHERE email = ?', [JSON.stringify({ privateLegacyData: 'verwijderen' }), emails[0]]);
+  const newHousehold = (await request('/api/household', { cookie: newOwner.cookie })).json;
+  const secondDeletion = await request('/api/household-deletions', {
+    method: 'POST', cookie: newOwner.cookie, body: { householdId: newHousehold.householdId, email: emails[0], password }
+  });
+  assert.equal(secondDeletion.status, 200);
+  assert.equal(secondDeletion.json.ownerAccountDeleted, false);
+  const [retained] = await pool.execute('SELECT data, household_id FROM users WHERE email = ?', [emails[0]]);
+  assert.equal(retained.length, 1);
+  assert.equal(JSON.parse(retained[0].data).privateLegacyData, undefined);
+  await stopServer();
+  await startServer();
+  const retainedLogin = await request('/api/login', { method: 'POST', body: { email: emails[0], password } });
+  assert.equal(retainedLogin.status, 200);
+  assert.equal((await request('/api/state', { cookie: retainedLogin.cookie })).status, 200);
 });
 
 test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 30000 }, async t => {
@@ -333,9 +601,13 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.equal((await request('/api/state', { cookie: first.cookie })).json.revision, initialHousehold.json.revision);
   const state = await request('/api/state', { cookie: first.cookie });
   assert.equal(state.status, 200);
-  assert.equal(state.json.data.members.length, 3);
+  assert.equal(state.json.data.members.length, 1);
   const ownerLinked = structuredClone(state.json.data);
   ownerLinked.members[0].email = emails[0];
+  ownerLinked.members.push(
+    { id: 'member-2', name: 'Papa', birthDate: null },
+    { id: 'member-3', name: 'Kind', birthDate: null }
+  );
   assert.equal((await request('/api/state', {
     method: 'PUT', cookie: first.cookie, body: { data: ownerLinked, revision: state.json.revision }
   })).status, 200);
@@ -425,7 +697,7 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.equal(savedCompletion.completedAt, completedAt);
   const householdMembers = (await request('/api/household', { cookie: first.cookie })).json.members;
   assert.equal(String(savedCompletion.completedByUserId), String(householdMembers.find(member => member.email === emails[0]).id));
-  assert.equal((await request('/api/state', { cookie: first.cookie })).json.data.notes[0].author, emails[0]);
+  assert.equal((await request('/api/state', { cookie: first.cookie })).json.data.notes[0].author, 'Ouder 1');
   assert.equal((await request('/api/state', { cookie: first.cookie })).json.data.notes[0].important, true);
   assert.equal((await request('/api/state', { cookie: first.cookie })).json.data.notes[1].important, false);
   assert.deepEqual((await request('/api/state', { cookie: second.cookie })).json.data.groceries, []);

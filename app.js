@@ -1441,14 +1441,14 @@ function renderFamily() {
         <div class="household-account-list">${householdInfo.members.map(member => {
           const isCurrentAccount = member.email.toLowerCase() === accountEmail.toLowerCase();
           const canRequestReset = member.canReset || (isCurrentAccount && !isChild());
-          return `<div class="family-row"><span class="avatar">${escapeHtml(member.email.slice(0, 1).toUpperCase())}</span><div><strong>${escapeHtml(member.email)}</strong><small>${roles[member.role] || 'Gezinslid'} · eigen login</small></div>${canRequestReset ? `<button type="button" class="text-button" data-action="create-password-reset" data-email="${escapeHtml(member.email)}">${isCurrentAccount ? 'Wachtwoord resetten' : 'Resetmail versturen'}</button>` : ''}</div>`;
+          return `<div class="family-row"><span class="avatar">${escapeHtml(member.email.slice(0, 1).toUpperCase())}</span><div><strong>${escapeHtml(member.email)}</strong><small>${roles[member.role] || 'Gezinslid'} · eigen login</small></div>${canRequestReset ? `<button type="button" class="text-button" data-action="create-password-reset" data-email="${escapeHtml(member.email)}">${isCurrentAccount ? 'Wachtwoord resetten' : 'Resetmail versturen'}</button>` : ''}${member.canDeleteAccount ? `<button type="button" class="text-button" data-action="request-account-deletion" data-email="${escapeHtml(member.email)}">Account verwijderen</button>` : ''}</div>`;
         }).join('')}</div>
         ${householdInfo.invitations.length ? `<h3 class="invite-list-title">Openstaande uitnodigingen</h3>${householdInfo.invitations.map(invite => `<div class="family-row"><div><strong>${escapeHtml(invite.email)}</strong><small>${roles[invite.role]} · geldig tot ${escapeHtml(new Date(invite.expiresAt).toLocaleDateString('nl-BE'))}</small></div>${householdInfo.canInvite ? `<button type="button" class="text-button" data-action="revoke-invitation" data-id="${escapeHtml(invite.id)}">Intrekken</button>` : ''}</div>`).join('')}` : ''}
         ${householdInfo.canInvite ? `<form id="household-invite-form" class="invite-form">
           <label for="invite-member">Gezinslid</label><select id="invite-member" name="memberId"><option value="">Nieuw gezinslid</option>${state.members.map(member => `<option value="${escapeHtml(member.id)}">${escapeHtml(member.name)}${member.email ? ` · ${escapeHtml(member.email)}` : ''}</option>`).join('')}</select>
           <label for="invite-role">Rol voor de login</label><select id="invite-role" name="role"><option value="parent">Ouder</option><option value="child">Kind</option></select>
           <label for="invite-new-email">E-mailadres voor de login</label><input id="invite-new-email" name="email" type="email" autocomplete="email" required maxlength="254" placeholder="naam@voorbeeld.nl">
-          <span class="field-help invite-help">Kies een bestaand gezinslid om het account eraan te koppelen, of laat ‘Nieuw gezinslid’ staan en kies alleen de rol.</span>
+          <span class="field-help invite-help">Kies een bestaand gezinslid of maak meteen een nieuw profiel met een volgnummer. Het loginaccount wordt actief na acceptatie van de uitnodiging.</span>
           <button class="button" type="submit">Uitnodiging versturen</button><div id="household-invite-error" role="alert"></div>
         </form>` : '<p class="field-help">Alleen ouders kunnen nieuwe gezinsleden uitnodigen.</p>'}
         <div id="created-invitation" class="created-invitation" ${createdInvitationUrl ? '' : 'hidden'}>
@@ -1546,7 +1546,8 @@ function renderBackup() {
       <div id="session-settings-error" role="alert"></div>
     </section>
     ${isChild() ? '' : demoMode ? '<div class="panel backup-panel"><h2>Back-up</h2><p>Back-ups downloaden en terugzetten zijn beschikbaar met een account, niet in de demo.</p></div>' : `<div class="panel backup-panel"><h2>Back-up downloaden</h2><p>Download een JSON-bestand met gezinsleden, taken, afspraken, planningen, afvinkjes, boodschappen, kookinspiratie en notities. Bewaar dit bestand op een veilige plek: het bevat persoonlijke gegevens.</p><button class="button" data-action="export-backup">Back-up downloaden</button></div>
-    <div class="panel backup-panel backup-restore-warning"><h2>Back-up terugzetten</h2><p class="backup-warning"><strong>Let op:</strong> het terugzetten van een back-up wist alle huidige gegevens en instellingen in deze sessie en vervangt deze volledig door alle gegevens uit het gekozen bestand. Download eerst een back-up als je de huidige situatie wilt bewaren.</p><label for="backup-file" class="field-label">JSON-bestand kiezen</label><input id="backup-file" type="file" accept=".json,application/json"><button class="button secondary" data-action="import-backup">Back-up terugzetten</button></div>`}`;
+    <div class="panel backup-panel backup-restore-warning"><h2>Back-up terugzetten</h2><p class="backup-warning"><strong>Let op:</strong> het terugzetten van een back-up wist alle huidige gegevens en instellingen in deze sessie en vervangt deze volledig door alle gegevens uit het gekozen bestand. Download eerst een back-up als je de huidige situatie wilt bewaren.</p><label for="backup-file" class="field-label">JSON-bestand kiezen</label><input id="backup-file" type="file" accept=".json,application/json"><button class="button secondary" data-action="import-backup">Back-up terugzetten</button></div>
+    ${householdInfo.canDelete ? `<section class="panel backup-panel backup-restore-warning"><h2>Huishouden verwijderen</h2><p>Alle gegevens van dit huishouden gaan definitief verloren en alle leden verliezen de toegang. Accounts van leden die daarna geen ander huishouden hebben, ook je eigen account, worden verwijderd. Accounts met een ander huishouden en bestaande back-ups blijven bestaan. Download eventueel eerst een back-up.</p><p>Bevestig met het e-mailadres en wachtwoord van de oorspronkelijke eigenaar. Een verwijderd account kan later opnieuw worden aangemaakt, met nieuwe gegevens.</p><button class="button danger" type="button" data-action="request-household-deletion">Huishouden verwijderen</button></section>` : ''}`}`;
 }
 
 function renderHelp() {
@@ -1555,6 +1556,7 @@ function renderHelp() {
       ${demoMode ? '<section class="panel help-panel"><h2>Demomodus</h2><p>Je gebruikt fictieve gegevens. Wijzigingen en je kleurenkeuze blijven alleen tijdens deze demo in dit tabblad. Bij afsluiten of herladen verdwijnen ze. Uitnodigingen, wachtwoordreset en back-ups zijn alleen beschikbaar met een account.</p></section>' : ''}
       <section class="panel help-panel"><h2>Aanmelden en samen gebruiken</h2>
         <p>Log in met je e-mailadres en wachtwoord. Een nieuw account kan pas inloggen nadat het e-mailadres via de verificatiemail is bevestigd. Een ouder kan via <a href="#gezin">Ons gezin</a> een partner of kind per e-mail uitnodigen. De genodigde kiest zelf een wachtwoord. Een geaccepteerde uitnodiging geeft toegang tot hetzelfde gezinsdashboard.</p>
+        <p>Een nieuw huishouden begint met Ouder 1 met het e-mailadres van de aanmaker. Bij een uitnodiging wordt meteen een profiel zoals Ouder 2 of Kind 1 toegevoegd, tenzij je een bestaand profiel kiest. Je kunt de naam later wijzigen. Het loginaccount krijgt de gekozen rol na acceptatie. Ook als de uitnodiging vervalt of wordt ingetrokken, blijft het profiel bestaan; je kunt het apart verwijderen.</p>
         <p>Is een gezinslid het wachtwoord vergeten? Een ouder kan bij <a href="#gezin">Gezinsaccounts</a> een resetmail naar dat account sturen. De eenmalige link verloopt na een uur; de gebruiker kiest zelf het nieuwe wachtwoord.</p>
         <p>De uitnodigingslink is zeven dagen geldig. Deel hem alleen met de bedoelde persoon. Kindaccounts kunnen geen bestaande gezinsleden bewerken of verwijderen, gezinsleden uitnodigen of uitnodigingen intrekken. Ze kunnen taken alleen afvinken, boodschappen en gerechten toevoegen en afvinken, en notities plaatsen. Bestaande boodschappen, gerechten en notities verwijderen of wijzigen is voorbehouden aan ouders.</p>
       </section>
@@ -1571,12 +1573,20 @@ function renderHelp() {
         <p>Afspraken kunnen wekelijks, elke twee weken, maandelijks of jaarlijks herhalen, met een optionele einddatum. Als een datum niet bestaat in een maand of jaar wordt die herhaling overgeslagen. De aankomende lijst toont de eerstvolgende afspraak per reeks. Bij bewerken kies je tussen één afspraak of de hele reeks; uitzonderingen blijven bij het aanpassen van de reeks bestaan. Een reeks met uitzonderingen kan niet worden omgezet naar een eenmalige afspraak.</p>
       </section>
       <section class="panel help-panel"><h2>Gezinsleden</h2>
-        <p>Voeg op <a href="#gezin">Ons gezin</a> gezinsleden toe en bewerk hun naam, geboortedatum en optioneel e-mailadres. Een geboortedatum wordt gebruikt om de leeftijd te tonen en verjaardagen op het overzicht te markeren.</p>
+        <p>Voeg op <a href="#gezin">Ons gezin</a> gezinsleden toe en bewerk hun naam en geboortedatum. Je kunt een beschikbaar bestaand gezinsaccount kiezen, of het gezinslid zonder account toevoegen. Om een nieuw e-mailadres te koppelen, verstuur je eerst een uitnodiging. Een e-mailadres kan maar bij één gezinslid horen. Een geboortedatum wordt gebruikt om de leeftijd te tonen en verjaardagen op het overzicht te markeren.</p>
         <p>Om iemand een eigen login te geven, kies je bij de uitnodiging een bestaand gezinslid of maak je een uitnodiging voor een nieuw gezinslid. Vul het login-e-mailadres in; de app verstuurt de uitnodigingslink per e-mail. Als dat mislukt, kun je de link rechtstreeks delen. Na acceptatie wordt het e-mailadres van een gekoppeld gezinslid gelijk aan het e-mailadres van de login.</p>
       </section>
       <section class="panel help-panel"><h2>Boodschappen en kookinspiratie</h2>
         <p>Op <a href="#boodschappen">Boodschappen</a> voeg je producten toe. Vink ze af na aankoop, markeer ze zo nodig als dringend of verwijder ze als ze niet meer nodig zijn.</p>
         <p>Op <a href="#kookinspiratie">Kookinspiratie</a> bewaar je gerechten en vink je per gezinslid aan wie er zin in heeft. De lijst sorteert gerechten met de meeste wensen bovenaan. Gebruik **Recept zoeken** bij een gerecht om online recepten ervoor te vinden.</p>
+      </section>
+      <section class="panel help-panel"><h2>Privacy en verwijderen</h2>
+        <p>Je accountgegevens en de gegevens van je huishouden worden op de server opgeslagen. Andere accounts in hetzelfde huishouden kunnen de gezinsgegevens bekijken. De beheerder van de server en database kan de opgeslagen gegevens inzien. Wachtwoorden worden niet als leesbare tekst opgeslagen.</p>
+        <p>De browser of Android-app bewaart onder meer de aanmeldsessie en enkele voorkeuren op het apparaat. E-mail wordt gebruikt voor verificatie, uitnodigingen, wachtwoordreset en de meldingen die je inschakelt. Als je <strong>Recept zoeken</strong> kiest, wordt de gerechtnaam naar Google gestuurd.</p>
+        <p>Om de Android-app te verwijderen, kies je op je apparaat bij <strong>Instellingen → Apps → Ons huishouden</strong> voor <strong>Verwijderen</strong>. Gebruik je de website, dan kun je de sitegegevens in je browser wissen. Hiermee verwijder je de app of lokale gegevens, maar niet je account of huishoudgegevens op de server.</p>
+        <p>Wil je huishoudgegevens op de server verwijderen, vraag dan de oorspronkelijke eigenaar om bij <a href="#instellingen">Instellingen → Huishouden verwijderen</a> de verwijdering te bevestigen met het eigen e-mailadres en wachtwoord en daarna de laatste bevestigingsvraag. Er is geen bevestigingsmail nodig. Het huishouden en zijn gegevens verdwijnen. Accounts van leden die daarna geen ander huishouden hebben worden eveneens verwijderd; accounts met een ander huishouden blijven bestaan. Eerder gemaakte back-ups blijven bestaan: verwijder eigen back-upbestanden apart.</p>
+        <p>Een volwassene kan onder <a href="#gezin">Ons gezin → Gezinsaccounts</a> een ander account uit het huidige huishouden verwijderen. Na bevestiging via de eigen e-mail en het eigen wachtwoord verdwijnen die login en de gekoppelde gezinsprofielen uit alle huishoudens. De huishoudens blijven bestaan; toewijzingen aan die profielen vervallen. Een account dat zelf een huishouden heeft aangemaakt, kan niet op deze manier worden verwijderd. Verwijder je alleen de app, dan blijven de servergegevens bestaan.</p>
+        <p>Na het verwijderen van een account kun je met hetzelfde e-mailadres opnieuw een account aanmaken en volledig met nieuwe gegevens beginnen.</p>
       </section>
       <section class="panel help-panel"><h2>Instellingen en gegevens bewaren</h2>
         <p>Bij <a href="#instellingen">Instellingen</a> kan ieder gezinslid het kleurenpalet en de tekstgrootte voor de eigen login kiezen. Ouders kunnen ook de websitetitel, de ondertekst van het logo en de welkomst- en zijpaneelteksten aanpassen, spreekknoppen voor volwassenen aanzetten en back-ups beheren. De teksten zijn zichtbaar voor het hele gezin.</p>
@@ -2001,9 +2011,14 @@ function openMember(id) {
   const ownerAccount = householdInfo.members.find(member => member.role === 'owner');
   const protectedOwnerMember = !demoMode && existing && ownerAccount?.email && typeof existing.email === 'string' &&
     existing.email.toLowerCase() === ownerAccount.email.toLowerCase();
+  const availableAccounts = householdInfo.members.filter(account => !state.members.some(member =>
+    member.id !== existing?.id && typeof member.email === 'string' &&
+    member.email.trim().toLowerCase() === account.email.toLowerCase()));
+  const selectedAccount = availableAccounts.find(account => account.email.toLowerCase() === existing?.email?.trim().toLowerCase());
+  const existingUnlinkedEmail = !selectedAccount && existing?.email ? existing.email : '';
   document.querySelector('#modal-content').innerHTML = `<form id="member-form" class="modal-inner"><div class="modal-head"><div><h2 id="modal-title">${existing ? 'Gezinslid bewerken' : 'Gezinslid toevoegen'}</h2><p>Iedereen hoort erbij.</p></div><button type="button" class="close" data-action="close-modal" aria-label="Sluiten">×</button></div>
-    <div class="form-grid"><div class="field"><label for="member-name">Naam</label><input id="member-name" name="name" required maxlength="80" value="${escapeHtml(existing?.name || '')}"></div><div class="field"><label for="birth-date">Geboortedatum</label><input id="birth-date" name="birthDate" type="date" min="1900-01-01" max="${dateKey(new Date())}" value="${escapeHtml(existing?.birthDate || '')}">${!existing?.birthDate && existing?.birthYear != null ? `<span class="field-help">Eerder opgegeven geboortejaar: ${escapeHtml(existing.birthYear)}. Vul de volledige geboortedatum in voor de juiste leeftijd.</span>` : !existing?.birthDate && existing?.age != null ? `<span class="field-help">Eerder opgegeven leeftijd: ${escapeHtml(existing.age)} jaar. Vul de geboortedatum in om dit te vervangen.</span>` : ''}</div>${existing ? `<div class="field"><label for="member-created-at">Aangemaakt op</label><input id="member-created-at" name="createdAt" type="date" max="${dateKey(new Date())}" value="${escapeHtml(existing.createdAt || '')}"><span class="field-help">Bij oudere gezinsleden kan de datum ontbreken. Vul hier de juiste datum in als je die weet.</span></div>` : ''}<div class="field full"><label for="member-email">E-mailadres (optioneel)</label><input id="member-email" name="email" type="email" autocomplete="email" maxlength="254" value="${escapeHtml(existing?.email || '')}" placeholder="naam@voorbeeld.nl"><span class="field-help">Het e-mailadres waarmee dit gezinslid inlogt, indien diegene een eigen account heeft.</span></div></div>
-    <div class="modal-actions">${existing && !protectedOwnerMember ? '<button type="button" class="button danger" data-action="delete-member">Verwijderen</button>' : ''}${protectedOwnerMember ? '<span class="field-help">Dit is de gebruiker die het dashboard heeft aangemaakt en kan niet worden verwijderd.</span>' : ''}<button type="button" class="button secondary" data-action="close-modal">Annuleren</button><button type="submit" class="button">Opslaan</button></div></form>`;
+    <div class="form-grid"><div class="field"><label for="member-name">Naam</label><input id="member-name" name="name" required maxlength="80" value="${escapeHtml(existing?.name || '')}"></div><div class="field"><label for="birth-date">Geboortedatum</label><input id="birth-date" name="birthDate" type="date" min="1900-01-01" max="${dateKey(new Date())}" value="${escapeHtml(existing?.birthDate || '')}">${!existing?.birthDate && existing?.birthYear != null ? `<span class="field-help">Eerder opgegeven geboortejaar: ${escapeHtml(existing.birthYear)}. Vul de volledige geboortedatum in voor de juiste leeftijd.</span>` : !existing?.birthDate && existing?.age != null ? `<span class="field-help">Eerder opgegeven leeftijd: ${escapeHtml(existing.age)} jaar. Vul de geboortedatum in om dit te vervangen.</span>` : ''}</div>${existing ? `<div class="field"><label for="member-created-at">Aangemaakt op</label><input id="member-created-at" name="createdAt" type="date" max="${dateKey(new Date())}" value="${escapeHtml(existing.createdAt || '')}"><span class="field-help">Bij oudere gezinsleden kan de datum ontbreken. Vul hier de juiste datum in als je die weet.</span></div>` : ''}<div class="field full"><label for="member-account">Gezinsaccount (optioneel)</label><select id="member-account" name="account"><option value="">Geen account</option>${existingUnlinkedEmail ? `<option value="${escapeHtml(existingUnlinkedEmail)}" selected>${escapeHtml(existingUnlinkedEmail)} (bestaand profieladres)</option>` : ''}${availableAccounts.map(account => `<option value="${escapeHtml(account.email)}"${account === selectedAccount ? ' selected' : ''}>${escapeHtml(account.email)}</option>`).join('')}</select><span class="field-help">Voor een nieuw e-mailadres moet eerst een uitnodiging worden verstuurd. Elk e-mailadres kan maar bij één gezinslid horen.</span><div id="member-account-error" role="alert"></div></div></div>
+    <div class="modal-actions">${existing && !protectedOwnerMember ? '<button type="button" class="button danger" data-action="delete-member">Verwijderen</button>' : ''}${protectedOwnerMember ? '<span class="field-help">Dit is de gebruiker die het dashboard heeft aangemaakt en kan niet worden verwijderd. Deze gebruiker kan wel met het eigen account via Instellingen het volledige huishouden verwijderen.</span>' : ''}<button type="button" class="button secondary" data-action="close-modal">Annuleren</button><button type="submit" class="button">Opslaan</button></div></form>`;
   const form = document.querySelector('#member-form');
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -2011,43 +2026,28 @@ function openMember(id) {
     if (name === null) return;
     if (!name) { form.elements.name.setCustomValidity('Vul een naam in.'); form.elements.name.reportValidity(); return; }
     const birthDate = form.elements.birthDate.value || null;
-    const email = form.elements.email.value.trim().toLowerCase();
-    if (email && !form.elements.email.validity.valid) {
-      form.elements.email.setCustomValidity('Vul een geldig e-mailadres in.');
-      form.elements.email.reportValidity();
+    const email = form.elements.account.value.trim().toLowerCase();
+    const errorBox = document.querySelector('#member-account-error');
+    errorBox.textContent = '';
+    if (email && state.members.some(member => member.id !== existing?.id &&
+      typeof member.email === 'string' && member.email.trim().toLowerCase() === email)) {
+      errorBox.textContent = 'Dit e-mailadres is al gekoppeld aan een ander gezinslid.';
       return;
     }
-    form.elements.email.setCustomValidity('');
     const member = { ...existing, id: existing?.id || crypto.randomUUID(), name, birthDate, email: email || null, createdAt: existing ? form.elements.createdAt.value : dateKey(new Date()) };
     if (!member.createdAt) delete member.createdAt;
     if (birthDate !== null) { delete member.birthYear; delete member.age; }
-    if (existing) state.members[state.members.indexOf(existing)] = member;
-    else state.members.push(member);
-    if (await save()) { document.querySelector('#modal').close(); render(); showToast('Gezinslid opgeslagen'); }
+    const members = existing ? state.members.map(item => item.id === existing.id ? member : item) : [...state.members, member];
+    const nextState = { ...state, members };
+    if (await save(nextState)) { state = nextState; document.querySelector('#modal').close(); render(); showToast('Gezinslid opgeslagen'); }
   });
   form.elements.name.addEventListener('input', () => form.elements.name.setCustomValidity(''));
-  form.elements.email.addEventListener('input', () => form.elements.email.setCustomValidity(''));
+  form.elements.account.addEventListener('change', () => {
+    document.querySelector('#member-account-error').textContent = '';
+  });
   form.querySelector('[data-action="delete-member"]')?.addEventListener('click', async () => {
     if (!confirm(`${existing.name} verwijderen? De toewijzing aan deze persoon wordt verwijderd; andere toewijzingen blijven behouden.`)) return;
-    const nextState = {
-      ...state,
-      members: state.members.filter(member => member.id !== existing.id),
-      tasks: structuredClone(state.tasks),
-      appointments: state.appointments.map(item => removeAppointmentMember(item, existing.id)),
-      mealIdeas: state.mealIdeas.map(idea => ({ ...idea, wishedBy: idea.wishedBy.filter(id => id !== existing.id) }))
-    };
-    nextState.tasks.forEach(task => {
-      for (const part of schedulesFor(task)) {
-        part.memberIds = (part.memberIds || (part.memberId ? [part.memberId] : [])).filter(id => id !== existing.id);
-        part.memberId = part.memberIds[0] || '';
-        for (const assignments of [part.dailyAssignments, part.weeklyAssignments]) {
-          Object.keys(assignments).forEach(key => {
-            const ids = Array.isArray(assignments[key]) ? assignments[key] : assignments[key] ? [assignments[key]] : [];
-            assignments[key] = ids.filter(id => id !== existing.id);
-          });
-        }
-      }
-    });
+    const nextState = removeHouseholdMember(state, existing.id);
     if (await save(nextState)) { state = nextState; document.querySelector('#modal').close(); render(); showToast('Gezinslid verwijderd'); }
   });
   document.querySelector('#modal').showModal();
@@ -2150,6 +2150,13 @@ document.addEventListener('click', async event => {
     document.querySelector('#task-search').focus();
   }
   if (action === 'export-backup') exportBackup();
+  if (action === 'request-household-deletion' && !demoMode && householdInfo.canDelete) {
+    document.querySelector('#household-deletion-description').textContent =
+      `Je verwijdert ${state.customization.websiteTitle || 'Ons huishouden'} (huishouden ${householdInfo.householdId}). Bevestig met het e-mailadres en wachtwoord van de oorspronkelijke eigenaar.`;
+    document.querySelector('#app').hidden = true;
+    document.querySelector('#household-deletion-screen').hidden = false;
+    householdDeletionForm.elements.email.focus();
+  }
   if (action === 'import-backup') await importBackup();
   if (action === 'confirm-import-backup') {
     const restored = pendingBackupRestore;
@@ -2218,6 +2225,24 @@ document.addEventListener('click', async event => {
       console.error('Resetmail versturen mislukt:', error);
       showToast(`Resetmail versturen is niet gelukt: ${error.message}`);
       button.disabled = false;
+    }
+    if (action === 'request-account-deletion') {
+      if (!confirm(`Het account ${button.dataset.email} verwijderen? De login en gekoppelde gezinsprofielen verdwijnen uit alle huishoudens. De huishoudens blijven bestaan. Je ontvangt eerst een bevestigingsmail.`)) return;
+      button.disabled = true;
+      try {
+        const result = await api('api/account-deletions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: button.dataset.email })
+        });
+        if (result.sent !== true) throw new Error('De server heeft het versturen van de bevestigingsmail niet bevestigd.');
+        showToast(`Bevestigingsmail verstuurd naar ${accountEmail}`);
+      } catch (error) {
+        console.error('Bevestigingsmail voor account verwijderen mislukt:', error);
+        showToast(`Account verwijderen is niet aangevraagd: ${error.message}`);
+      } finally {
+        button.disabled = false;
+      }
     }
   }
   if (action === 'edit-note') openNote(button.dataset.id);
@@ -2483,7 +2508,7 @@ document.addEventListener('submit', async event => {
       createdInvitationEmailSent = result.emailSent === true;
       let refreshError;
       try {
-        householdInfo = await api('api/household');
+        await openAccount();
       } catch (error) {
         refreshError = error;
         console.error('Gezinsaccounts vernieuwen mislukt:', refreshError);
@@ -2638,6 +2663,10 @@ const inviteForm = document.querySelector('#invite-form');
 const passwordResetToken = new URLSearchParams(location.search).get('wachtwoord-reset');
 const passwordResetForm = document.querySelector('#password-reset-form');
 const emailVerificationToken = new URLSearchParams(location.search).get('email-verification');
+const householdDeletionToken = new URLSearchParams(location.search).get('huishouden-verwijderen');
+const householdDeletionForm = document.querySelector('#household-deletion-form');
+const accountDeletionToken = new URLSearchParams(location.search).get('account-verwijderen');
+const accountDeletionForm = document.querySelector('#account-deletion-form');
 const emailVerificationButton = document.querySelector('#confirm-email-verification');
 const resendVerificationButton = document.querySelector('#resend-verification');
 const authEmail = authForm.elements.email;
@@ -2677,7 +2706,29 @@ authEmail.addEventListener('input', () => {
     loginHouseholdEmail = '';
   }
 });
-if (passwordResetToken) {
+if (accountDeletionToken) {
+  document.querySelector('#auth-screen').hidden = true;
+  document.querySelector('#account-deletion-screen').hidden = false;
+  accountDeletionForm.inert = true;
+  api(`api/account-deletions/${encodeURIComponent(accountDeletionToken)}`).then(result => {
+    document.querySelector('#account-deletion-description').textContent =
+      `Je verwijdert het account ${result.targetEmail}. Bevestig met het wachtwoord van ${result.requesterEmail}.`;
+  }).catch(error => {
+    console.error('Bevestigingslink laden mislukt:', error);
+    document.querySelector('#account-deletion-error').textContent = error.message;
+    accountDeletionForm.querySelector('button[type="submit"]').disabled = true;
+    document.querySelector('#account-deletion-return').hidden = false;
+  }).finally(() => { accountDeletionForm.inert = false; });
+} else if (householdDeletionToken) {
+  document.querySelector('#auth-screen').hidden = true;
+  document.querySelector('#household-deletion-screen').hidden = false;
+  document.querySelector('#household-deletion-description').textContent =
+    'Deze oude bevestigingslink is niet meer geldig. Meld je aan en verwijder het huishouden via Instellingen.';
+  document.querySelector('#household-deletion-warning').hidden = true;
+  householdDeletionForm.hidden = true;
+  document.querySelector('#household-deletion-return').hidden = false;
+  history.replaceState(null, '', location.pathname);
+} else if (passwordResetToken) {
   document.querySelector('#auth-screen').hidden = true;
   document.querySelector('#password-reset-screen').hidden = false;
   passwordResetForm.inert = true;
@@ -2862,6 +2913,69 @@ inviteForm.addEventListener('submit', async event => {
     document.querySelector('#invite-error').textContent = error.message;
   } finally {
     inviteForm.inert = false;
+  }
+});
+
+document.querySelector('#household-deletion-cancel').addEventListener('click', () => {
+  householdDeletionForm.reset();
+  document.querySelector('#household-deletion-error').textContent = '';
+  document.querySelector('#household-deletion-screen').hidden = true;
+  document.querySelector('#app').hidden = false;
+});
+
+householdDeletionForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!confirm('Bent u zeker dat u dit huishouden definitief wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.')) return;
+  const errorBox = document.querySelector('#household-deletion-error');
+  errorBox.textContent = '';
+  householdDeletionForm.inert = true;
+  try {
+    const result = await api('api/household-deletions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ householdId: householdInfo.householdId, email: householdDeletionForm.elements.email.value, password: householdDeletionForm.elements.password.value })
+    });
+    if (result.ok !== true) throw new Error('De server heeft de verwijdering niet bevestigd.');
+    householdDeletionForm.reset();
+    householdDeletionForm.hidden = true;
+    document.querySelector('#household-deletion-warning').hidden = true;
+    history.replaceState(null, '', location.pathname);
+    document.querySelector('#household-deletion-description').textContent = result.ownerAccountDeleted
+      ? 'Het huishouden en je account zijn verwijderd. Je kunt later met hetzelfde e-mailadres opnieuw beginnen.'
+      : 'Het huishouden is verwijderd. Je account en andere huishoudens blijven bestaan.';
+    document.querySelector('#household-deletion-return').hidden = false;
+  } catch (error) {
+    console.error('Huishouden verwijderen mislukt:', error);
+    errorBox.textContent = error.message;
+  } finally {
+    householdDeletionForm.inert = false;
+  }
+});
+
+accountDeletionForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!confirm('Bent u zeker dat u dit account definitief wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.')) return;
+  const errorBox = document.querySelector('#account-deletion-error');
+  errorBox.textContent = '';
+  accountDeletionForm.inert = true;
+  try {
+    const result = await api('api/account-deletions/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: accountDeletionToken, password: accountDeletionForm.elements.password.value })
+    });
+    if (result.ok !== true) throw new Error('De server heeft de verwijdering niet bevestigd.');
+    accountDeletionForm.reset();
+    accountDeletionForm.hidden = true;
+    document.querySelector('#account-deletion-warning').hidden = true;
+    document.querySelector('#account-deletion-description').textContent = 'Het account is verwijderd; de huishoudens blijven bestaan.';
+    document.querySelector('#account-deletion-return').hidden = false;
+    history.replaceState(null, '', location.pathname);
+  } catch (error) {
+    console.error('Account verwijderen mislukt:', error);
+    errorBox.textContent = error.message;
+  } finally {
+    accountDeletionForm.inert = false;
   }
 });
 
