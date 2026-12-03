@@ -90,9 +90,9 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
     socketPath: process.env.DB_SOCKET || undefined,
     user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME
   });
-  const emails = Array.from({ length: 3 }, () => `${randomUUID()}@example.test`);
+  const emails = Array.from({ length: 4 }, () => `${randomUUID()}@example.test`);
   t.after(async () => {
-    await pool.execute('DELETE FROM users WHERE email IN (?, ?, ?)', emails);
+    await pool.execute('DELETE FROM users WHERE email IN (?, ?, ?, ?)', emails);
     await pool.end();
     server.kill();
     if (server.exitCode === null) await new Promise(resolve => server.once('exit', resolve));
@@ -139,15 +139,56 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
   assert.equal((await request('/api/invitations', { method: 'POST', cookie: child.cookie, body: { email: emails[2], role: 'parent' } })).status, 403);
   assert.equal((await request(`/api/invitations/${invite.json.token}`)).status, 404);
 
+  const existingCredentials = { email: emails[2], password: credentials.password };
+  assert.equal((await request('/api/register', { method: 'POST', body: existingCredentials })).status, 201);
+  const existingVerificationToken = decodeQuotedPrintable(smtp.messages.at(-1)).match(/email-verification=([A-Za-z0-9_-]{43})/)?.[1];
+  assert.ok(existingVerificationToken);
+  assert.equal((await request('/api/email-verifications/complete', {
+    method: 'POST', body: { token: existingVerificationToken }
+  })).status, 200);
+  assert.equal((await request('/api/login', { method: 'POST', body: existingCredentials })).status, 200);
+
+  const existingAccountInvite = await request('/api/invitations', {
+    method: 'POST', cookie: parent.cookie, body: { email: emails[2], role: 'parent', memberId: null }
+  });
+  assert.equal(existingAccountInvite.status, 201);
+  assert.equal((await request(`/api/invitations/${existingAccountInvite.json.token}`)).json.existingAccount, true);
+  const linkedAccount = await request('/api/invitations/accept', {
+    method: 'POST', body: { token: existingAccountInvite.json.token }
+  });
+  assert.equal(linkedAccount.status, 201);
+  assert.ok(linkedAccount.cookie);
+
+  const householdChoice = await request('/api/login', { method: 'POST', body: existingCredentials });
+  assert.equal(householdChoice.status, 200);
+  assert.equal(householdChoice.cookie, undefined);
+  assert.equal(householdChoice.json.households.length, 2);
+  assert.ok(householdChoice.json.households.every(household => household.label));
+  const ownHousehold = await request('/api/login', {
+    method: 'POST', body: { ...existingCredentials, householdId: householdChoice.json.households[0].id }
+  });
+  const invitedHousehold = await request('/api/login', {
+    method: 'POST', body: { ...existingCredentials, householdId: householdChoice.json.households[1].id }
+  });
+  assert.equal(ownHousehold.status, 200);
+  assert.equal(invitedHousehold.status, 200);
+  assert.deepEqual((await request('/api/household', { cookie: ownHousehold.cookie })).json.members.map(member => member.email), [emails[2]]);
+  const invitedHouseholdEmails = (await request('/api/household', { cookie: invitedHousehold.cookie })).json.members.map(member => member.email);
+  assert.ok(invitedHouseholdEmails.includes(emails[0]));
+  assert.ok(invitedHouseholdEmails.includes(emails[2]));
+  assert.equal((await request('/api/login', {
+    method: 'POST', body: { ...existingCredentials, householdId: '99999999999999999999' }
+  })).status, 403);
+
   smtp.rejectNextMessage();
   const failed = await request('/api/invitations', {
-    method: 'POST', cookie: parent.cookie, body: { email: emails[2], role: 'parent', memberId: null }
+    method: 'POST', cookie: parent.cookie, body: { email: emails[3], role: 'parent', memberId: null }
   });
   assert.equal(failed.status, 201);
   assert.equal(failed.json.emailSent, false);
-  assert.equal((await request(`/api/invitations/${failed.json.token}`)).json.email, emails[2]);
+  assert.equal((await request(`/api/invitations/${failed.json.token}`)).json.email, emails[3]);
   const household = await request('/api/household', { cookie: parent.cookie });
-  const pending = household.json.invitations.find(item => item.email === emails[2]);
+  const pending = household.json.invitations.find(item => item.email === emails[3]);
   assert.ok(pending);
   assert.equal((await request(`/api/invitations/${pending.id}`, { method: 'DELETE', cookie: parent.cookie })).status, 200);
   assert.equal((await request(`/api/invitations/${failed.json.token}`)).status, 404);

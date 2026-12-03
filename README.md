@@ -3,6 +3,8 @@
 Een dashboard voor huishoudelijke taken en de planning per gezinslid.
 Een huishouden deelt één dataset in een MySQL/MariaDB-database; elk gezinslid
 kan met een eigen account inloggen.
+Een account kan aan meerdere huishoudens deelnemen. Na het aanmelden kies je
+welk huishouden je wilt openen.
 
 Web versie: <https://betyre.alwaysdata.net/household/>
 Android App: <https://play.google.com/store/apps/details?id=be.hcpl.android.bubble&pli=1>
@@ -157,7 +159,9 @@ kun je de gemaakte link rechtstreeks delen. Ook na succesvolle verzending kun
 je de link kopiëren; deel hem alleen met de bedoelde ontvanger. De ontvanger stelt via die link
 een eigen wachtwoord in en krijgt een aparte login. Uitnodigingen zijn zeven
 dagen geldig en kunnen worden ingetrokken zolang ze niet zijn geaccepteerd.
-Alle accounts in het huishouden zien dezelfde gezinsgegevens. Alleen ouders
+Alle accounts in het huishouden zien dezelfde gezinsgegevens. Een bestaand
+account kan aan meerdere huishoudens deelnemen; na aanmelden kies je het
+huishouden dat je wilt openen. Alleen ouders
 kunnen uitnodigingen maken of intrekken. Kindaccounts kunnen geplande taken
 aan- en afvinken, maar geen taken toevoegen, wijzigen, verwijderen of
 inplannen. Ze kunnen boodschappen en gerechten toevoegen en de bijbehorende
@@ -166,10 +170,11 @@ Kinderen kunnen notities plaatsen, maar niet bewerken, archiveren, herstellen
 of verwijderen. Bij instellingen kunnen zij alleen hun kleurenpalet aanpassen;
 de persoonlijke teksten en back-ups zijn voor ouders. Kinderen kunnen geen
 bestaande gezinsleden bewerken of verwijderen, maar wel een gezinslid toevoegen.
-Een genodigde heeft een
-nieuw account nodig: een bestaand account kan niet aan een uitnodiging worden
-gekoppeld. Bij acceptatie wordt het e-mailadres van het gekozen profiel
-bijgewerkt naar het e-mailadres waarmee het account inlogt.
+Heeft de genodigde nog geen account, dan kiest die via de uitnodigingslink een
+wachtwoord. Heeft diegene al een account, dan wordt het huishouden aan dat
+account toegevoegd en blijft het bestaande wachtwoord behouden. Bij acceptatie
+wordt het e-mailadres van het gekozen profiel bijgewerkt naar het e-mailadres
+waarmee het account inlogt.
 
 #### Wachtwoord beheren
 

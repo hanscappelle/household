@@ -26,6 +26,12 @@
           </button>
         </div>
         <p>Een nieuw wachtwoord moet minimaal 12 tekens bevatten.</p>
+        <div id="login-household-choice" hidden>
+          <label for="login-household">Huishouden</label>
+          <select id="login-household" name="householdId" required disabled>
+            <option value="">Kies een huishouden</option>
+          </select>
+        </div>
         <div id="auth-error" role="alert"></div>
         <button class="button secondary" type="button" id="resend-verification" hidden>Verificatiemail opnieuw versturen</button>
         <button class="button" type="submit" name="action" value="login">Inloggen</button>
@@ -51,9 +57,11 @@
       <form id="invite-form">
         <label for="invite-email">E-mailadres</label>
         <input id="invite-email" name="email" type="email" autocomplete="username" readonly>
-        <label for="invite-password">Kies een wachtwoord</label>
-        <input id="invite-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="1024">
-        <p>Gebruik minimaal 12 tekens.</p>
+        <div id="invite-password-field">
+          <label for="invite-password">Kies een wachtwoord</label>
+          <input id="invite-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="1024">
+          <p>Gebruik minimaal 12 tekens.</p>
+        </div>
         <div id="invite-error" role="alert"></div>
         <button class="button" type="submit">Uitnodiging accepteren</button>
       </form>

@@ -161,7 +161,7 @@ async function sendHouseholdNotifications(householdId, importantItems, regularIt
   if (!importantItems.length && !regularItems.length && !lateTaskCompletions.length) return false;
   try {
     const [users] = await pool.execute(
-      'SELECT users.id, users.email, users.household_role, users.notification_important, users.notification_regular, users.notification_late_tasks, households.notification_recipient_ids FROM users JOIN households ON households.id = users.household_id WHERE users.household_id = ? AND users.email_verified = 1',
+      'SELECT users.id, users.email, household_memberships.role AS household_role, users.notification_important, users.notification_regular, users.notification_late_tasks, households.notification_recipient_ids FROM household_memberships JOIN users ON users.id = household_memberships.user_id JOIN households ON households.id = household_memberships.household_id WHERE household_memberships.household_id = ? AND users.email_verified = 1',
       [householdId]
     );
     const recipientIds = users[0]?.notification_recipient_ids == null
@@ -300,13 +300,14 @@ const initialState = () => ({
 async function createHousehold(userId, connection, data = initialState(), revision = 1) {
   const [result] = await connection.execute('INSERT INTO households (owner_user_id, data, revision) VALUES (?, ?, ?)', [userId, JSON.stringify(data), revision]);
   await connection.execute("UPDATE users SET household_id = ?, household_role = 'owner' WHERE id = ?", [result.insertId, userId]);
+  await connection.execute("INSERT INTO household_memberships (user_id, household_id, role) VALUES (?, ?, 'owner')", [userId, result.insertId]);
   return result.insertId;
 }
 
-async function createSession(res, userId) {
+async function createSession(res, userId, householdId) {
   const token = randomBytes(32).toString('hex');
   await pool.execute('DELETE FROM sessions WHERE expires_at <= UTC_TIMESTAMP()');
-  await pool.execute('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY))', [hashToken(token), userId]);
+  await pool.execute('INSERT INTO sessions (token_hash, user_id, household_id, expires_at) VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 DAY))', [hashToken(token), userId, householdId]);
   res.cookie(cookieName, token, cookieOptions);
 }
 
@@ -314,7 +315,7 @@ async function authenticate(req, res, next) {
   const cookies = (req.headers.cookie || '').split(';').map(part => part.trim());
   const token = cookies.find(part => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return res.status(401).json({ error: 'Meld je opnieuw aan.' });
-  const [rows] = await pool.execute('SELECT users.id, users.email, users.household_id, users.household_role FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ? AND sessions.expires_at > UTC_TIMESTAMP()', [hashToken(token)]);
+  const [rows] = await pool.execute('SELECT users.id, users.email, sessions.household_id, household_memberships.role AS household_role FROM sessions JOIN users ON users.id = sessions.user_id JOIN household_memberships ON household_memberships.user_id = sessions.user_id AND household_memberships.household_id = sessions.household_id WHERE sessions.token_hash = ? AND sessions.expires_at > UTC_TIMESTAMP()', [hashToken(token)]);
   if (!rows.length) return res.status(401).json({ error: 'Meld je opnieuw aan.' });
   req.user = rows[0];
   req.sessionToken = token;
@@ -356,8 +357,12 @@ router.post('/api/register', authLimit, async (req, res) => {
 router.post('/api/login', authLimit, async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = req.body?.password;
+  const householdId = req.body?.householdId;
   if (!emailValid(email) || typeof password !== 'string' || Buffer.byteLength(password, 'utf8') > 1024) {
     return res.status(400).json({ error: 'Ongeldig e-mailadres of wachtwoord.' });
+  }
+  if (householdId !== undefined && (typeof householdId !== 'string' || !/^[1-9]\d{0,19}$/.test(householdId))) {
+    return res.status(400).json({ error: 'Kies een geldig huishouden.' });
   }
   const [rows] = await pool.execute('SELECT id, password_salt, password_hash, email_verified FROM users WHERE email = ?', [email]);
   const user = rows[0];
@@ -365,7 +370,27 @@ router.post('/api/login', authLimit, async (req, res) => {
   const expected = Buffer.from(user?.password_hash || '0'.repeat(128), 'hex');
   if (!timingSafeEqual(calculated, expected) || !user) return res.status(401).json({ error: 'Ongeldig e-mailadres of wachtwoord.' });
   if (!user.email_verified) return res.status(403).json({ error: 'Bevestig eerst je e-mailadres via de verificatiemail.' });
-  await createSession(res, user.id);
+  const [memberships] = await pool.execute(
+    'SELECT household_memberships.household_id, households.data, household_owner.email AS owner_email FROM household_memberships JOIN households ON households.id = household_memberships.household_id JOIN users AS household_owner ON household_owner.id = households.owner_user_id WHERE household_memberships.user_id = ? ORDER BY household_memberships.household_id',
+    [user.id]
+  );
+  if (!memberships.length) return res.status(403).json({ error: 'Dit account is niet gekoppeld aan een huishouden.' });
+  if (householdId === undefined && memberships.length > 1) {
+    return res.json({
+      email,
+      households: memberships.map(membership => {
+        const household = JSON.parse(membership.data);
+        const names = household.members.map(member => member.name).filter(Boolean).join(', ');
+        const title = household.customization?.websiteTitle || 'Huishouden';
+        return { id: String(membership.household_id), label: `${title} — ${membership.owner_email}${names ? ` · ${names}` : ''} (${membership.household_id})` };
+      })
+    });
+  }
+  const selectedMembership = householdId === undefined
+    ? memberships[0]
+    : memberships.find(membership => String(membership.household_id) === householdId);
+  if (!selectedMembership) return res.status(400).json({ error: 'Dit account hoort niet bij het gekozen huishouden.' });
+  await createSession(res, user.id, selectedMembership.household_id);
   res.json({ email });
 });
 
@@ -489,7 +514,7 @@ router.post('/api/password-resets', authenticate, authLimit, async (req, res) =>
   try {
     await connection.beginTransaction();
     const [users] = await connection.execute(
-      'SELECT id FROM users WHERE email = ? AND household_id = ? FOR UPDATE',
+      'SELECT users.id FROM users JOIN household_memberships ON household_memberships.user_id = users.id WHERE users.email = ? AND household_memberships.household_id = ? FOR UPDATE',
       [email, req.user.household_id]
     );
     if (!users.length) {
@@ -601,7 +626,13 @@ router.post('/api/invitations', authenticate, async (req, res) => {
     }
   }
   const [existing] = await pool.execute('SELECT id FROM users WHERE email = ?', [email]);
-  if (existing.length) return res.status(409).json({ error: 'Dit e-mailadres heeft al een account.' });
+  if (existing.length) {
+    const [membership] = await pool.execute(
+      'SELECT user_id FROM household_memberships WHERE user_id = ? AND household_id = ?',
+      [existing[0].id, req.user.household_id]
+    );
+    if (membership.length) return res.status(409).json({ error: 'Dit account hoort al bij dit huishouden.' });
+  }
   const [pending] = await pool.execute('SELECT id FROM invitations WHERE household_id = ? AND email = ? AND accepted_at IS NULL AND expires_at > UTC_TIMESTAMP()', [req.user.household_id, email]);
   if (pending.length) return res.status(409).json({ error: 'Voor dit e-mailadres staat al een uitnodiging open.' });
   const token = randomBytes(32).toString('base64url');
@@ -616,8 +647,8 @@ router.post('/api/invitations', authenticate, async (req, res) => {
       from: process.env.SMTP_FROM,
       to: email,
       subject: 'Uitnodiging voor Ons huishouden',
-      text: `Je bent uitgenodigd om deel te nemen aan een dashboard bij Ons huishouden.\n\nGebruik deze persoonlijke link binnen zeven dagen om een eigen wachtwoord te kiezen:\n${invitationUrl}\n\nHeb je deze uitnodiging niet verwacht? Dan kun je deze e-mail negeren.`,
-      html: `<p>Je bent uitgenodigd om deel te nemen aan een dashboard bij Ons huishouden.</p><p>Gebruik deze persoonlijke link binnen zeven dagen om een eigen wachtwoord te kiezen:</p><p><a href="${invitationUrl}">Uitnodiging accepteren</a></p><p>Heb je deze uitnodiging niet verwacht? Dan kun je deze e-mail negeren.</p>`
+      text: `Je bent uitgenodigd om deel te nemen aan een dashboard bij Ons huishouden.\n\nGebruik deze persoonlijke link binnen zeven dagen om de uitnodiging te accepteren. Heb je nog geen account, dan kun je daar een wachtwoord kiezen:\n${invitationUrl}\n\nHeb je deze uitnodiging niet verwacht? Dan kun je deze e-mail negeren.`,
+      html: `<p>Je bent uitgenodigd om deel te nemen aan een dashboard bij Ons huishouden.</p><p>Gebruik deze persoonlijke link binnen zeven dagen om de uitnodiging te accepteren. Heb je nog geen account, dan kun je daar een wachtwoord kiezen:</p><p><a href="${invitationUrl}">Uitnodiging accepteren</a></p><p>Heb je deze uitnodiging niet verwacht? Dan kun je deze e-mail negeren.</p>`
     });
   } catch (error) {
     console.error('Uitnodigingsmail versturen mislukt:', error);
@@ -630,23 +661,28 @@ router.get('/api/invitations/:token', async (req, res) => {
   const token = req.params.token;
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return res.status(404).json({ error: 'Deze uitnodiging is ongeldig of verlopen.' });
   const [rows] = await pool.execute(
-    'SELECT email FROM invitations WHERE token_hash = ? AND accepted_at IS NULL AND expires_at > UTC_TIMESTAMP()',
+    'SELECT invitations.email, users.id IS NOT NULL AS existingAccount, users.email_verified AS emailVerified FROM invitations LEFT JOIN users ON users.email = invitations.email WHERE invitations.token_hash = ? AND invitations.accepted_at IS NULL AND invitations.expires_at > UTC_TIMESTAMP()',
     [hashToken(token)]
   );
   if (!rows.length) return res.status(404).json({ error: 'Deze uitnodiging is ongeldig of verlopen.' });
-  res.json({ email: rows[0].email });
+  res.json({
+    email: rows[0].email,
+    existingAccount: Boolean(rows[0].existingAccount),
+    emailVerified: Boolean(rows[0].emailVerified)
+  });
 });
 
 router.post('/api/invitations/accept', authLimit, async (req, res) => {
   const { token, password } = req.body || {};
-  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) || !passwordValid(password)) {
+  const validPassword = passwordValid(password);
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
+      (password !== undefined && !validPassword)) {
     return res.status(400).json({ error: 'Deze uitnodiging of dit wachtwoord is ongeldig.' });
   }
-  const salt = randomBytes(16).toString('hex');
-  const passwordHash = (await scrypt(password, salt, 64)).toString('hex');
   const connection = await pool.getConnection();
   let userId;
   let email;
+  let householdId;
   try {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
@@ -659,27 +695,59 @@ router.post('/api/invitations/accept', authLimit, async (req, res) => {
     }
     const invitation = rows[0];
     email = invitation.email;
-    const [result] = await connection.execute(
-      'INSERT INTO users (email, password_salt, password_hash, data, revision, household_id, household_role) VALUES (?, ?, ?, ?, 1, ?, ?)',
-      [invitation.email, salt, passwordHash, JSON.stringify(initialState()), invitation.household_id, invitation.role]
+    householdId = invitation.household_id;
+    const [existingUsers] = await connection.execute('SELECT id, email_verified FROM users WHERE email = ? FOR UPDATE', [email]);
+    if (existingUsers.length) {
+      if (!existingUsers[0].email_verified) {
+        await connection.rollback();
+        return res.status(403).json({ error: 'Bevestig eerst het e-mailadres van je bestaande account en open daarna deze uitnodiging opnieuw.' });
+      }
+      if (password !== undefined) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Er bestaat inmiddels een account voor dit e-mailadres. Herlaad de pagina en accepteer de uitnodiging opnieuw.' });
+      }
+      userId = existingUsers[0].id;
+      const [existingMembership] = await connection.execute(
+        'SELECT user_id FROM household_memberships WHERE user_id = ? AND household_id = ? FOR UPDATE',
+        [userId, householdId]
+      );
+      if (existingMembership.length) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Dit account hoort al bij dit huishouden.' });
+      }
+    } else {
+      if (!validPassword) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Kies een wachtwoord van minimaal 12 tekens.' });
+      }
+      const salt = randomBytes(16).toString('hex');
+      const passwordHash = (await scrypt(password, salt, 64)).toString('hex');
+      const [result] = await connection.execute(
+        'INSERT INTO users (email, password_salt, password_hash, data, revision, household_id, household_role) VALUES (?, ?, ?, ?, 1, ?, ?)',
+        [invitation.email, salt, passwordHash, JSON.stringify(initialState()), householdId, invitation.role]
+      );
+      userId = result.insertId;
+    }
+    await connection.execute(
+      'INSERT INTO household_memberships (user_id, household_id, role) VALUES (?, ?, ?)',
+      [userId, householdId, invitation.role]
     );
-    userId = result.insertId;
     if (invitation.role !== 'child') {
       const [households] = await connection.execute(
         'SELECT notification_recipient_ids FROM households WHERE id = ? FOR UPDATE',
-        [invitation.household_id]
+        [householdId]
       );
       if (households[0].notification_recipient_ids != null) {
         const recipients = JSON.parse(households[0].notification_recipient_ids);
         if (!recipients.includes(String(userId))) recipients.push(String(userId));
         await connection.execute(
           'UPDATE households SET notification_recipient_ids = ? WHERE id = ?',
-          [JSON.stringify(recipients), invitation.household_id]
+          [JSON.stringify(recipients), householdId]
         );
       }
     }
     if (invitation.member_id) {
-      const [households] = await connection.execute('SELECT data, revision FROM households WHERE id = ? FOR UPDATE', [invitation.household_id]);
+      const [households] = await connection.execute('SELECT data, revision FROM households WHERE id = ? FOR UPDATE', [householdId]);
       const data = JSON.parse(households[0].data);
       const member = data.members.find(item => item.id === invitation.member_id);
       if (!member) {
@@ -687,7 +755,7 @@ router.post('/api/invitations/accept', authLimit, async (req, res) => {
         return res.status(409).json({ error: 'Het gekozen gezinslid bestaat niet meer.' });
       }
       member.email = invitation.email;
-      await connection.execute('UPDATE households SET data = ?, revision = revision + 1 WHERE id = ?', [JSON.stringify(data), invitation.household_id]);
+      await connection.execute('UPDATE households SET data = ?, revision = revision + 1 WHERE id = ?', [JSON.stringify(data), householdId]);
     }
     await connection.execute('UPDATE invitations SET accepted_at = UTC_TIMESTAMP() WHERE id = ?', [invitation.id]);
     await connection.commit();
@@ -698,13 +766,13 @@ router.post('/api/invitations/accept', authLimit, async (req, res) => {
   } finally {
     connection.release();
   }
-  await createSession(res, userId);
+  await createSession(res, userId, householdId);
   res.status(201).json({ email });
 });
 
 router.get('/api/household', authenticate, async (req, res) => {
   const [members] = await pool.execute(
-    "SELECT id, email, household_role AS role FROM users WHERE household_id = ? ORDER BY FIELD(household_role, 'owner', 'partner', 'child'), email",
+    "SELECT users.id, users.email, household_memberships.role FROM household_memberships JOIN users ON users.id = household_memberships.user_id WHERE household_memberships.household_id = ? ORDER BY FIELD(household_memberships.role, 'owner', 'partner', 'child'), users.email",
     [req.user.household_id]
   );
   const [households] = await pool.execute('SELECT notification_recipient_ids FROM households WHERE id = ?', [req.user.household_id]);
@@ -733,7 +801,7 @@ router.put('/api/household/notification-recipients', authenticate, async (req, r
       new Set(userIds).size !== userIds.length) {
     return res.status(400).json({ error: 'Kies geldige e-mailontvangers.' });
   }
-  const [members] = await pool.execute('SELECT id FROM users WHERE household_id = ?', [req.user.household_id]);
+  const [members] = await pool.execute('SELECT user_id AS id FROM household_memberships WHERE household_id = ?', [req.user.household_id]);
   const memberIds = new Set(members.map(member => String(member.id)));
   if (userIds.some(id => !memberIds.has(id))) {
     return res.status(400).json({ error: 'Een gekozen e-mailontvanger hoort niet bij dit huishouden.' });
@@ -972,10 +1040,15 @@ async function start() {
   await pool.query(`CREATE TABLE IF NOT EXISTS sessions (
     token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
     user_id BIGINT UNSIGNED NOT NULL,
+    household_id BIGINT UNSIGNED NULL,
     expires_at DATETIME NOT NULL,
     INDEX (expires_at),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB`);
+  const [sessionColumns] = await pool.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sessions'");
+  if (!sessionColumns.some(column => column.COLUMN_NAME === 'household_id')) {
+    await pool.query('ALTER TABLE sessions ADD COLUMN household_id BIGINT UNSIGNED NULL AFTER user_id');
+  }
   const [columns] = await pool.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'");
   const columnNames = new Set(columns.map(column => column.COLUMN_NAME));
   if (!columnNames.has('household_id')) await pool.query('ALTER TABLE users ADD COLUMN household_id BIGINT UNSIGNED NULL');
@@ -990,6 +1063,18 @@ async function start() {
     notification_recipient_ids TEXT NULL,
     FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS household_memberships (
+    user_id BIGINT UNSIGNED NOT NULL,
+    household_id BIGINT UNSIGNED NOT NULL,
+    role VARCHAR(16) NOT NULL,
+    PRIMARY KEY (user_id, household_id),
+    INDEX (household_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB`);
+  await pool.execute(
+    "INSERT IGNORE INTO household_memberships (user_id, household_id, role) SELECT id, household_id, COALESCE(household_role, 'owner') FROM users WHERE household_id IS NOT NULL"
+  );
   const [householdColumns] = await pool.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'households'");
   if (!householdColumns.some(column => column.COLUMN_NAME === 'notification_recipient_ids')) {
     await pool.query('ALTER TABLE households ADD COLUMN notification_recipient_ids TEXT NULL');
@@ -1050,6 +1135,9 @@ async function start() {
       connection.release();
     }
   }
+  await pool.execute(
+    'UPDATE sessions JOIN users ON users.id = sessions.user_id SET sessions.household_id = users.household_id WHERE sessions.household_id IS NULL'
+  );
   await pool.execute('DELETE FROM sessions WHERE expires_at <= UTC_TIMESTAMP()');
   const port = Number(process.env.PORT || 3000);
   app.listen(port, process.env.IP || process.env.HOST || '127.0.0.1', () => console.log(`Server luistert op poort ${port}`));

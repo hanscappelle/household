@@ -2642,6 +2642,9 @@ const emailVerificationButton = document.querySelector('#confirm-email-verificat
 const resendVerificationButton = document.querySelector('#resend-verification');
 const authEmail = authForm.elements.email;
 const authPassword = authForm.elements.password;
+const loginHouseholdChoice = document.querySelector('#login-household-choice');
+const loginHouseholdSelect = document.querySelector('#login-household');
+let loginHouseholdEmail = '';
 const authPasswordToggle = document.querySelector('#auth-password-toggle');
 function setAuthPasswordVisible(visible) {
   authPassword.type = visible ? 'text' : 'password';
@@ -2666,6 +2669,13 @@ authEmail.addEventListener('invalid', () => {
 });
 authEmail.addEventListener('input', () => {
   authError.textContent = '';
+  if (authEmail.value.trim() !== loginHouseholdEmail) {
+    loginHouseholdChoice.hidden = true;
+    loginHouseholdSelect.disabled = true;
+    loginHouseholdSelect.required = false;
+    loginHouseholdSelect.replaceChildren(new Option('Kies een huishouden', ''));
+    loginHouseholdEmail = '';
+  }
 });
 if (passwordResetToken) {
   document.querySelector('#auth-screen').hidden = true;
@@ -2687,6 +2697,21 @@ if (passwordResetToken) {
   inviteForm.inert = true;
   api(`api/invitations/${encodeURIComponent(inviteToken)}`).then(invitation => {
     inviteForm.elements.email.value = invitation.email;
+    if (invitation.existingAccount) {
+      const passwordField = document.querySelector('#invite-password-field');
+      passwordField.hidden = true;
+      inviteForm.elements.password.disabled = true;
+      inviteForm.elements.password.required = false;
+      if (invitation.emailVerified) {
+        document.querySelector('#invite-description').textContent =
+          'Je hebt al een account. Accepteer de uitnodiging om dit huishouden aan je account toe te voegen.';
+        inviteForm.querySelector('button[type="submit"]').textContent = 'Uitnodiging accepteren en account koppelen';
+      } else {
+        document.querySelector('#invite-description').textContent =
+          'Je account bestaat al, maar het e-mailadres is nog niet bevestigd. Bevestig het eerst via de verificatiemail en open daarna deze uitnodiging opnieuw.';
+        inviteForm.querySelector('button[type="submit"]').disabled = true;
+      }
+    }
   }).catch(error => {
     console.error('Uitnodiging laden mislukt:', error);
     document.querySelector('#invite-error').textContent = error.message;
@@ -2714,12 +2739,22 @@ authForm.addEventListener('submit', async event => {
     authEmail.focus();
     return;
   }
+  if (action !== 'login') {
+    loginHouseholdChoice.hidden = true;
+    loginHouseholdSelect.disabled = true;
+    loginHouseholdSelect.required = false;
+    loginHouseholdEmail = '';
+  }
   authForm.inert = true;
   try {
+    const body = { email, password: data.get('password') };
+    if (action === 'login' && loginHouseholdEmail === email) {
+      body.householdId = loginHouseholdSelect.value;
+    }
     const result = await api(`api/${action}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password: data.get('password') })
+      body: JSON.stringify(body)
     });
     if (action === 'register') {
       if (result.verificationRequired !== true) throw new Error('De server heeft de verificatiemail niet bevestigd.');
@@ -2727,7 +2762,22 @@ authForm.addEventListener('submit', async event => {
       authEmail.value = email;
       errorBox.textContent = 'Je account is aangemaakt. Bevestig je e-mailadres via de link in je inbox voordat je inlogt.';
       resendVerificationButton.hidden = false;
+    } else if (Array.isArray(result.households)) {
+      loginHouseholdSelect.replaceChildren(
+        new Option('Kies een huishouden', ''),
+        ...result.households.map(household => new Option(household.label, household.id))
+      );
+      loginHouseholdChoice.hidden = false;
+      loginHouseholdSelect.disabled = false;
+      loginHouseholdSelect.required = true;
+      loginHouseholdEmail = email;
+      authEmail.value = email;
+      errorBox.textContent = 'Kies bij welk huishouden je wilt aanmelden.';
     } else {
+      loginHouseholdChoice.hidden = true;
+      loginHouseholdSelect.disabled = true;
+      loginHouseholdSelect.required = false;
+      loginHouseholdEmail = '';
       authForm.reset();
       resendVerificationButton.hidden = true;
       await openAccount();
@@ -2798,10 +2848,12 @@ inviteForm.addEventListener('submit', async event => {
   document.querySelector('#invite-error').textContent = '';
   inviteForm.inert = true;
   try {
+    const body = { token: inviteToken };
+    if (!inviteForm.elements.password.disabled) body.password = inviteForm.elements.password.value;
     await api('api/invitations/accept', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: inviteToken, password: inviteForm.elements.password.value })
+      body: JSON.stringify(body)
     });
     inviteForm.reset();
     await openAccount();
