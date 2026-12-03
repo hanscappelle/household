@@ -131,12 +131,14 @@ de gegevens te kunnen exporteren.
 
 Via **Bekijken** bij **Ons gezin** op het overzicht kun je gezinsleden
 beheren. Bij elk gezinslid kun je optioneel een geboortedatum opgeven. Kies
-een beschikbaar gezinsaccount of voeg het gezinslid zonder account toe.
+bij het toevoegen een beschikbaar e-mailaccount of voeg het gezinslid zonder account toe.
 Voor een nieuw e-mailadres verstuur je eerst
 een uitnodiging. Een e-mailadres kan binnen het huishouden maar aan één
-gezinslid gekoppeld zijn. Een eerder ingevuld profieladres blijft behouden
-totdat je het zelf wijzigt. Ouders kunnen gezinsleden verwijderen, behalve
+gezinslid gekoppeld zijn. Bij het bewerken kan het profieladres niet worden gewijzigd.
+Ouders kunnen gezinsleden verwijderen, behalve hun eigen gezinsprofiel en
 het gezinslid dat gekoppeld is aan de gebruiker die het dashboard heeft aangemaakt.
+De toegang en toewijzingen in dit huishouden vervallen. Een gekoppeld account
+blijft bestaan als het bij een ander huishouden hoort, anders wordt het verwijderd.
 De app toont
 de leeftijd rekening houdend met de verjaardag; voor 29 februari is dat in
 een niet-schrikkeljaar vanaf 1 maart. Als alleen een eerder opgegeven
@@ -150,17 +152,16 @@ niet-schrikkeljaar op 1 maart. Verjaardagen tellen niet mee als taken.
 #### Uitnodigingen en rollen
 
 Op **Ons gezin** kun je ook gezinsleden uitnodigen voor hetzelfde dashboard.
-Selecteer desgewenst een bestaand gezinslid, of kies **Nieuw gezinslid** en
-selecteer de rol (ouder of kind). De app maakt direct een profiel met een
-beschikbaar volgnummer, bijvoorbeeld **Ouder 2** of **Kind 1**. Vul het
-e-mailadres voor de login in; de app verstuurt de
+Vul de naam van het nieuwe gezinslid in en selecteer de rol (ouder of kind).
+Vul het e-mailadres voor de login in; de app maakt direct een nieuw profiel en verstuurt de
 uitnodigingslink per e-mail. Als verzenden mislukt, toont de app een melding en
 kun je de gemaakte link rechtstreeks delen. Ook na succesvolle verzending kun
 je de link kopiëren; deel hem alleen met de bedoelde ontvanger. De ontvanger stelt via die link
 een eigen wachtwoord in en krijgt een aparte login. Uitnodigingen zijn zeven
 dagen geldig en kunnen worden ingetrokken zolang ze niet zijn geaccepteerd.
 Het profiel blijft bestaan als de uitnodiging wordt ingetrokken of verloopt en
-kan afzonderlijk worden aangepast of verwijderd.
+kan afzonderlijk worden aangepast of verwijderd. Verwijder het profiel voordat
+je een nieuwe uitnodiging voor hetzelfde e-mailadres maakt.
 Alle accounts in het huishouden zien dezelfde gezinsgegevens. Een bestaand
 account kan aan meerdere huishoudens deelnemen; na aanmelden kies je het
 huishouden dat je wilt openen. Alleen ouders
@@ -175,8 +176,7 @@ bestaande gezinsleden bewerken of verwijderen, maar wel een gezinslid toevoegen.
 Heeft de genodigde nog geen account, dan kiest die via de uitnodigingslink een
 wachtwoord. Heeft diegene al een account, dan wordt het huishouden aan dat
 account toegevoegd en blijft het bestaande wachtwoord behouden. Bij acceptatie
-wordt de login aan het profiel gekoppeld. Een profiel met een ander
-e-mailadres moet eerst worden aangepast voordat het gekozen kan worden.
+wordt de login aan het nieuwe profiel gekoppeld.
 
 #### Wachtwoord beheren
 
@@ -381,10 +381,9 @@ Accounts die daarna geen ander huishouden hebben worden verwijderd; andere
 accounts en huishoudens en bestaande back-ups blijven bestaan. Verwijder eigen
 back-upbestanden afzonderlijk.
 
-Een volwassene kan bij **Ons gezin → Gezinsaccounts** een ander account uit
-het huidige huishouden verwijderen. De aanvrager bevestigt dit via een
-persoonlijke e-mail binnen een uur, het eigen wachtwoord en een laatste
-bevestigingsvraag. De login,
+Een volwassene kan bij **Ons gezin → E-mailaccounts** een ander account uit
+het huidige huishouden verwijderen. De aanvrager bevestigt dit met het eigen
+wachtwoord. De login,
 sessies en gezinsprofielen met het e-mailadres van dat account verdwijnen uit
 alle huishoudens. Die huishoudens en hun andere gegevens blijven bestaan;
 toewijzingen aan de verwijderde profielen worden verwijderd. Een account dat

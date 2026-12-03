@@ -146,7 +146,7 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
     method: 'PUT', cookie: parent.cookie, body: { data: repairState.data, revision: repairState.revision }
   })).status, 200);
 
-  const inviteBody = { email: emails[1], role: 'child', memberId: null };
+  const inviteBody = { email: emails[1], role: 'child', memberName: 'Sanne' };
   assert.equal((await request('/api/invitations', { method: 'POST', body: inviteBody })).status, 401);
   const beforeInvitation = smtp.messages.length;
   const invite = await request('/api/invitations', { method: 'POST', cookie: parent.cookie, body: inviteBody });
@@ -155,7 +155,7 @@ test(`uitnodigingsmail op ${basePath || '/'}`, { skip: !configured, timeout: 300
   assert.equal(smtp.messages.length, beforeInvitation + 1);
   const pendingState = (await request('/api/state', { cookie: parent.cookie })).json.data;
   const childProfile = pendingState.members.find(member => member.email === emails[1]);
-  assert.equal(childProfile.name, 'Kind 1');
+  assert.equal(childProfile.name, 'Sanne');
   const message = decodeQuotedPrintable(smtp.messages.at(-1));
   assert.ok(message.includes(`To: ${emails[1]}`));
   assert.ok(message.includes(`${origin}${basePath}/?uitnodiging=${invite.json.token}`));
@@ -336,8 +336,37 @@ test(`huishouden verwijderen op ${basePath || '/'}`, { skip: !configured, timeou
     method: 'POST', cookie: owner.cookie, body: { email: emails[1] }
   })).status, 409);
 
-  const account = await invite(owner.cookie, emails[4], 'child', true);
-  await invite(otherOwner.cookie, emails[4], 'child', false);
+  let account = await invite(owner.cookie, emails[4], 'child', true);
+  const otherAccount = await invite(otherOwner.cookie, emails[4], 'child', false);
+  let memberState = (await request('/api/state', { cookie: owner.cookie })).json;
+  const childMember = memberState.data.members.find(member => member.email === emails[4]);
+  assert.equal((await request('/api/household/members/remove', {
+    method: 'POST', cookie: account, body: { memberId: childMember.id, revision: memberState.revision }
+  })).status, 403);
+  assert.equal((await request('/api/household/members/remove', {
+    method: 'POST', cookie: owner.cookie, body: { memberId: childMember.id, revision: memberState.revision - 1 }
+  })).status, 409);
+  assert.equal((await request('/api/household/members/remove', {
+    method: 'POST', cookie: owner.cookie, body: { memberId: childMember.id, revision: memberState.revision }
+  })).status, 200);
+  assert.equal((await request('/api/state', { cookie: account })).status, 401);
+  assert.equal((await request('/api/state', { cookie: otherAccount })).status, 200);
+  assert.equal((await request('/api/household', { cookie: owner.cookie })).json.members.some(member => member.email === emails[4]), false);
+  assert.equal((await request('/api/state', { cookie: otherOwner.cookie })).json.data.members.some(member => member.email === emails[4]), true);
+  account = await invite(owner.cookie, emails[4], 'child', false);
+
+  const onlyAccount = await invite(owner.cookie, emails[3], 'child', true);
+  memberState = (await request('/api/state', { cookie: owner.cookie })).json;
+  const onlyMember = memberState.data.members.find(member => member.email === emails[3]);
+  assert.equal((await request('/api/household/members/remove', {
+    method: 'POST', cookie: owner.cookie, body: { memberId: onlyMember.id, revision: memberState.revision }
+  })).status, 200);
+  assert.equal((await request('/api/state', { cookie: onlyAccount })).status, 401);
+  assert.equal((await pool.execute('SELECT id FROM users WHERE email = ?', [emails[3]]))[0].length, 0);
+
+  assert.equal((await request('/api/account-deletions/direct', {
+    method: 'POST', cookie: owner.cookie, body: { email: emails[4], password: 'verkeerd-wachtwoord' }
+  })).status, 401);
   const [targetRows] = await pool.execute('SELECT id FROM users WHERE email = ?', [emails[4]]);
   const targetId = targetRows[0].id;
   await pool.execute('UPDATE households JOIN household_memberships ON household_memberships.household_id = households.id SET notification_recipient_ids = ? WHERE household_memberships.user_id = ?', [JSON.stringify([String(targetId)]), targetId]);
@@ -380,9 +409,11 @@ test(`huishouden verwijderen op ${basePath || '/'}`, { skip: !configured, timeou
     method: 'POST', body: { token: accountToken, password }
   })).status, 409);
   await pool.execute('UPDATE households JOIN users AS owner ON owner.email = ? JOIN users AS target ON target.id = households.owner_user_id SET households.owner_user_id = owner.id WHERE target.email = ?', [emails[1], emails[4]]);
-  assert.equal((await request('/api/account-deletions/complete', {
-    method: 'POST', body: { token: accountToken, password }
+  const mailCountBeforeDirectDeletion = smtp.messages.length;
+  assert.equal((await request('/api/account-deletions/direct', {
+    method: 'POST', cookie: owner.cookie, body: { email: emails[4], password }
   })).status, 200);
+  assert.equal(smtp.messages.length, mailCountBeforeDirectDeletion);
   assert.equal((await request('/api/state', { cookie: account })).status, 401);
   assert.equal((await request(`/api/account-deletions/${accountToken}`)).status, 404);
   assert.equal((await request('/api/state', { cookie: owner.cookie })).json.data.members.some(member => member.email === emails[4]), false);

@@ -38,6 +38,8 @@ test('account deletion is offered only for eligible accounts', () => {
 test('invitation page confirms email submission and keeps the shareable link', () => {
   const html = renderFamily({ sent: true });
   assert.match(html, /Uitnodiging versturen/);
+  assert.match(html, /<input id="invite-member" name="memberName" type="text" required maxlength="80"/);
+  assert.doesNotMatch(html, /<select id="invite-member"/);
   assert.match(html, /aangeboden voor verzending naar family@example\.test/);
   assert.match(html, /https:\/\/example\.test\/household\/\?uitnodiging=test/);
   assert.match(html, /Link kopiëren/);
@@ -53,4 +55,9 @@ test('invitation page clearly reports delivery failure and offers the link', () 
 test('child and demo views do not offer invitation creation', () => {
   assert.doesNotMatch(renderFamily({ sent: true, child: true }), /id="household-invite-form"/);
   assert.doesNotMatch(renderFamily({ sent: true, demo: true }), /id="household-invite-form"/);
+});
+
+test('account section uses the same label in normal and demo views', () => {
+  assert.match(renderFamily({ sent: true }), /<h2>E-mailaccounts<\/h2>/);
+  assert.match(renderFamily({ sent: true, demo: true }), /<h2>E-mailaccounts<\/h2>/);
 });
