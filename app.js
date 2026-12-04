@@ -55,6 +55,7 @@ let textSize = 'normal';
 let notificationImportant = true;
 let notificationRegular = false;
 let notificationLateTasks = false;
+let notificationImportantNotes = true;
 let notificationRecipients = [];
 let lastNotificationWarning = false;
 let saving = false;
@@ -113,20 +114,23 @@ function saveSharedAccountPreference(enabled) {
 
 async function updateSessionSetting(input) {
   const panel = input.closest(
-    ['notificationImportant', 'notificationRegular', 'notificationLateTasks'].includes(input.name)
+    ['notificationImportant', 'notificationRegular', 'notificationLateTasks', 'notificationImportantNotes'].includes(input.name)
       ? '#notification-settings'
       : '#session-settings'
   );
   const errorBox = panel.querySelector('[role="alert"]');
   errorBox.textContent = '';
-  if (['notificationImportant', 'notificationRegular', 'notificationLateTasks'].includes(input.name)) {
+  if (['notificationImportant', 'notificationRegular', 'notificationLateTasks', 'notificationImportantNotes'].includes(input.name)) {
     const importantPreference = input.name === 'notificationImportant';
     const regularPreference = input.name === 'notificationRegular';
+    const importantNotesPreference = input.name === 'notificationImportantNotes';
     const previousValue = importantPreference
       ? notificationImportant
-      : regularPreference ? notificationRegular : notificationLateTasks;
+      : regularPreference ? notificationRegular
+        : importantNotesPreference ? notificationImportantNotes : notificationLateTasks;
     if (importantPreference) notificationImportant = input.checked;
     else if (regularPreference) notificationRegular = input.checked;
+    else if (importantNotesPreference) notificationImportantNotes = input.checked;
     else notificationLateTasks = input.checked;
     if (demoMode) {
       showToast('Meldingsvoorkeur alleen voor deze demo aangepast');
@@ -141,17 +145,20 @@ async function updateSessionSetting(input) {
           textSize,
           notificationImportant,
           notificationRegular,
-          notificationLateTasks
+          notificationLateTasks,
+          notificationImportantNotes
         })
       });
       notificationImportant = result.notificationImportant;
       notificationRegular = result.notificationRegular;
       notificationLateTasks = result.notificationLateTasks;
+      notificationImportantNotes = result.notificationImportantNotes;
       showToast('Meldingsvoorkeur opgeslagen');
     } catch (error) {
       console.error('Meldingsvoorkeur opslaan mislukt:', error);
       if (importantPreference) notificationImportant = previousValue;
       else if (regularPreference) notificationRegular = previousValue;
+      else if (importantNotesPreference) notificationImportantNotes = previousValue;
       else notificationLateTasks = previousValue;
       input.checked = previousValue;
       errorBox.textContent = `Meldingsvoorkeur opslaan is niet gelukt: ${error.message}`;
@@ -1202,7 +1209,7 @@ function openNote(id) {
       state = nextState;
       document.querySelector('#modal').close();
       render();
-      showToast('Notitie opgeslagen');
+      showToast(lastNotificationWarning ? 'Notitie opgeslagen, maar e-mail versturen is mislukt.' : 'Notitie opgeslagen');
     }
   });
   document.querySelector('#modal').showModal();
@@ -1519,6 +1526,8 @@ function renderBackup() {
       <div class="field-help">Standaard ingeschakeld.</div>
       <label class="important-checkbox"><input type="checkbox" name="notificationRegular" ${notificationRegular ? 'checked' : ''}> E-mail bij toegevoegde niet-dringende boodschappen</label>
       <div class="field-help">Standaard uitgeschakeld. Wijzigingen worden direct opgeslagen.</div>
+      <label class="important-checkbox"><input type="checkbox" name="notificationImportantNotes" ${notificationImportantNotes ? 'checked' : ''}> E-mail bij het aanmaken en wijzigen van belangrijke notities</label>
+      <div class="field-help">Standaard ingeschakeld. Alleen belangrijke notities sturen een e-mail.</div>
       ${isChild() ? '' : `<label class="important-checkbox"><input type="checkbox" name="notificationLateTasks" ${notificationLateTasks ? 'checked' : ''}> E-mail wanneer een gezinslid een taak te laat afrondt</label>
       <div class="field-help">Alleen ouderaccounts ontvangen deze melding. Standaard uitgeschakeld.</div>`}
       <div id="notification-settings-error" role="alert"></div>
@@ -1562,7 +1571,7 @@ function renderHelp() {
       </section>
       <section class="panel help-panel"><h2>Overzicht en taken</h2>
         <p>Op <a href="#overzicht">Overzicht</a> zie je de weekplanning, taken en verjaardagen. Kies een dag in de agenda of gebruik de pijlen om naar een andere week te gaan. De taken van de gekozen dag staan gegroepeerd per verantwoordelijke. Vink een taak af wanneer die klaar is. Is een taak door iemand anders afgevinkt dan voor wie ze was ingepland, dan kun je via de drie puntjes <strong>Niet door mij uitgevoerd</strong> kiezen. De taak blijft afgerond en wordt weer aan de oorspronkelijk ingeplande persoon gekoppeld. Is een taak voor iedereen door iemand opgenomen, dan zet deze optie de voltooide taak terug bij <strong>Voor iedereen</strong>. Kindaccounts hebben deze optie niet.</p>
-        <p>Naast de weekplanning zie je de gezinsleden; daaronder staan gedeelde notities als post-its. Kies <strong>Notitie toevoegen</strong> om in een venster een titel en beschrijving in te vullen. De auteur wordt automatisch ingevuld. Zet eventueel <strong>Markeer als belangrijk</strong> aan; dit staat standaard uit. Belangrijke notities krijgen een uitroepteken en staan bovenaan.</p>
+        <p>Naast de weekplanning zie je de gezinsleden; daaronder staan gedeelde notities als post-its. Kies <strong>Notitie toevoegen</strong> om in een venster een titel en beschrijving in te vullen. De auteur wordt automatisch ingevuld. Zet eventueel <strong>Markeer als belangrijk</strong> aan; dit staat standaard uit. Belangrijke notities krijgen een uitroepteken en staan bovenaan. Belangrijke notities kunnen per e-mail worden gemeld; beheer deze voorkeur in <a href="#instellingen">Instellingen</a>.</p>
         <p>Open het driepuntjesmenu op een post-it om die te bewerken of te archiveren. Bij bewerken door een ander gezinslid worden diens naam en bewerktijd vermeld. Gearchiveerde notities verdwijnen van het overzicht. Via <a href="#notitiearchief">Notitiearchief</a> kun je ze herstellen of definitief verwijderen.</p>
         <p>Op <a href="#taken">Alle taken</a> kun je een taak openen om de planning te wijzigen. Kies per dag, week, maand of eenmalige datum wie de taak uitvoert. Een eenmalige taak verschijnt alleen op de gekozen datum en wordt niet herhaald. Standaard wijs je de taak aan één gezinslid toe; zet <strong>Gedeelde taak</strong> aan om meerdere personen te selecteren. Zet <strong>Vrij in te plannen</strong> aan om een taak zonder vaste dag te plannen; bij terugkerende taken blijft ze deze periode in de planning staan tot ze is afgerond en verschijnt ze daarna weer in de volgende periode. Bij een eenmalige taak blijft ze vanaf de gekozen datum staan tot ze is afgerond, zonder opnieuw te verschijnen. Je kunt dit combineren met <strong>Voor iedereen</strong>. De taak verschijnt dan bovenaan de planning, zonder verantwoordelijke. Zonder de combinatie met vrij inplannen verschijnt een taak voor iedereen op de reguliere frequentiedag en schuift ze dagelijks door zolang die openstaat. Markeer in het taakformulier belangrijke taken; die herken je aan het label <strong>Belangrijk</strong>. Gebruik de zoekbalk en filters om taken terug te vinden.</p>
         <p>Vink je een taak na de geplande dag af, dan krijgt die het label <strong>Te laat uitgevoerd</strong>. Bij elk gezinslid kun je via <strong>Statistieken bekijken</strong> zien hoeveel taken die persoon te laat ingepland had. Bij een eigen login telt de taak mee voor het gezinslid dat de herhaling heeft afgerond; bij een gezinsaccount blijft ze meetellen voor de oorspronkelijk ingeplande persoon.</p>
@@ -1757,7 +1766,11 @@ function validateBackup(backup) {
   if (data.customization?.speakButtonsForAdults !== undefined && typeof data.customization.speakButtonsForAdults !== 'boolean') {
     throw new Error('De instelling voor spreekknoppen bevat ongeldige gegevens.');
   }
-  return { ...data, appointments: data.appointments ?? [], customization: { speakButtonsForAdults: false, ...CUSTOM_TEXT_DEFAULTS, ...data.customization }, groceries: data.groceries ?? [], notes: (data.notes ?? []).map(note => ({ ...note, important: note.important === true })), mealIdeas: data.mealIdeas === undefined ? [] : data.mealIdeas, tasks: data.tasks.map(task => {
+  return { ...data, appointments: data.appointments ?? [], customization: { speakButtonsForAdults: false, ...CUSTOM_TEXT_DEFAULTS, ...data.customization }, groceries: data.groceries ?? [], notes: (data.notes ?? []).map(note => {
+    const normalized = { ...note };
+    delete normalized.emailNotifications;
+    return { ...normalized, important: note.important === true };
+  }), mealIdeas: data.mealIdeas === undefined ? [] : data.mealIdeas, tasks: data.tasks.map(task => {
     const normalized = normalizeTask(task);
     if (normalized.schedules) normalized.schedules = normalized.schedules.map(normalizeTask);
     return normalized;
@@ -2486,7 +2499,7 @@ document.addEventListener('change', async event => {
   }
   if (
     target.closest(
-      ['notificationImportant', 'notificationRegular', 'notificationLateTasks'].includes(target.name)
+      ['notificationImportant', 'notificationRegular', 'notificationLateTasks', 'notificationImportantNotes'].includes(target.name)
         ? '#notification-settings'
         : '#session-settings'
     ) && target.matches('input[type="checkbox"]')
@@ -2561,7 +2574,7 @@ document.addEventListener('submit', async event => {
       state = nextState;
       document.querySelector('#modal').close();
       render();
-      showToast('Notitie geplaatst');
+      showToast(lastNotificationWarning ? 'Notitie geplaatst, maar e-mail versturen is mislukt.' : 'Notitie geplaatst');
     }
     return;
   }
@@ -2804,6 +2817,7 @@ async function openAccount() {
   notificationImportant = preferences.notificationImportant;
   notificationRegular = preferences.notificationRegular;
   notificationLateTasks = preferences.notificationLateTasks;
+  notificationImportantNotes = preferences.notificationImportantNotes;
   document.querySelector('#auth-screen').hidden = true;
   document.querySelector('#invite-screen').hidden = true;
   document.querySelector('#app').hidden = false;
@@ -3203,6 +3217,7 @@ document.querySelector('#logout').addEventListener('click', async () => {
     notificationImportant = true;
     notificationRegular = false;
     notificationLateTasks = false;
+    notificationImportantNotes = true;
     document.querySelector('#auth-error').textContent = '';
   } catch (error) {
     console.error('Uitloggen mislukt:', error);

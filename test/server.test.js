@@ -590,7 +590,8 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.equal(second.status, 200);
   const defaultPreferences = {
     colorPalette: 'forest', textSize: 'normal', largeText: false,
-    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false,
+    notificationImportantNotes: true
   };
   assert.deepEqual((await request('/api/preferences', { cookie: first.cookie })).json, defaultPreferences);
   assert.deepEqual((await request('/api/preferences', { cookie: second.cookie })).json, defaultPreferences);
@@ -607,13 +608,17 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.equal((await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'forest', notificationImportant: 'true' }
   })).status, 400);
+  assert.equal((await request('/api/preferences', {
+    method: 'PUT', cookie: first.cookie, body: { colorPalette: 'forest', notificationImportantNotes: 'true' }
+  })).status, 400);
   const firstPalette = await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'ocean', textSize: 'large' }
   });
   assert.equal(firstPalette.status, 200);
   assert.deepEqual(firstPalette.json, {
     colorPalette: 'ocean', textSize: 'large', largeText: true,
-    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false,
+    notificationImportantNotes: true
   });
   assert.deepEqual((await request('/api/preferences', { cookie: first.cookie })).json, firstPalette.json);
   assert.deepEqual((await request('/api/preferences', { cookie: second.cookie })).json, defaultPreferences);
@@ -622,15 +627,28 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   });
   assert.deepEqual(largerTextUpdate.json, {
     colorPalette: 'ocean', textSize: 'larger', largeText: true,
-    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false,
+    notificationImportantNotes: true
   });
   const paletteOnlyUpdate = await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'lavender' }
   });
   assert.deepEqual(paletteOnlyUpdate.json, {
     colorPalette: 'lavender', textSize: 'larger', largeText: true,
-    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false,
+    notificationImportantNotes: true
   });
+  const importantNotePreferenceDisabled = await request('/api/preferences', {
+    method: 'PUT', cookie: first.cookie,
+    body: { colorPalette: 'lavender', notificationImportantNotes: false }
+  });
+  assert.equal(importantNotePreferenceDisabled.json.notificationImportantNotes, false);
+  assert.equal((await request('/api/preferences', { cookie: first.cookie })).json.notificationImportantNotes, false);
+  const importantNotePreferenceEnabled = await request('/api/preferences', {
+    method: 'PUT', cookie: first.cookie,
+    body: { colorPalette: 'lavender', notificationImportantNotes: true }
+  });
+  assert.equal(importantNotePreferenceEnabled.json.notificationImportantNotes, true);
   const lateTaskPreference = await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'lavender', notificationLateTasks: true }
   });
@@ -713,9 +731,12 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   const saved = await request('/api/state', { method: 'PUT', cookie: first.cookie, body: { data: changed, revision: state.json.revision } });
   assert.equal(saved.status, 200);
   assert.equal(saved.json.notificationWarning, false);
-  assert.equal(smtp.messages.length, messagesBeforeLateTask + 1);
-  assert.match(smtp.messages.at(-1), new RegExp(`To: ${emails[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i'));
-  assert.ok(decodeQuotedPrintable(smtp.messages.at(-1)).includes(changed.tasks[0].title));
+  assert.equal(smtp.messages.length, messagesBeforeLateTask + 2);
+  const initialNotifications = smtp.messages.slice(messagesBeforeLateTask).map(decodeQuotedPrintable);
+  assert.ok(initialNotifications.some(message =>
+    message.includes(`To: ${emails[0]}`) && message.includes(changed.tasks[0].title)));
+  assert.ok(initialNotifications.some(message =>
+    message.includes(`To: ${emails[0]}`) && message.includes('Testnotitie')));
   const lateTaskPreferenceDisabled = await request('/api/preferences', {
     method: 'PUT', cookie: first.cookie, body: { colorPalette: 'lavender', notificationLateTasks: false }
   });
@@ -737,6 +758,71 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.equal((await request('/api/state', { cookie: first.cookie })).json.data.notes[0].author, 'Ouder 1');
   assert.equal((await request('/api/state', { cookie: first.cookie })).json.data.notes[0].important, true);
   assert.equal((await request('/api/state', { cookie: first.cookie })).json.data.notes[1].important, false);
+  const beforeEmailNote = await request('/api/state', { cookie: first.cookie });
+  const createEmailNoteData = structuredClone(beforeEmailNote.json.data);
+  createEmailNoteData.notes.push({
+    id: 'email-note', title: 'E-mailnotitie', description: 'Bericht bij aanmaken', author: 'Gebruiker',
+    archived: false
+  });
+  const messagesBeforeEmailNote = smtp.messages.length;
+  const createdEmailNote = await request('/api/state', {
+    method: 'PUT', cookie: first.cookie, body: { data: createEmailNoteData, revision: beforeEmailNote.json.revision }
+  });
+  assert.equal(createdEmailNote.status, 200);
+  assert.equal(smtp.messages.length, messagesBeforeEmailNote);
+  assert.equal(Object.hasOwn(createdEmailNote.json.data.notes.find(note => note.id === 'email-note'), 'emailNotifications'), false);
+  const updateEmailNoteData = structuredClone(createdEmailNote.json.data);
+  const noteToMakeImportant = updateEmailNoteData.notes.find(note => note.id === 'email-note');
+  noteToMakeImportant.description = 'Bericht bij belangrijk maken';
+  noteToMakeImportant.important = true;
+  const messagesBeforeEmailNoteUpdate = smtp.messages.length;
+  const updatedEmailNote = await request('/api/state', {
+    method: 'PUT', cookie: first.cookie,
+    body: { data: updateEmailNoteData, revision: createdEmailNote.json.revision }
+  });
+  assert.equal(updatedEmailNote.status, 200);
+  assert.equal(smtp.messages.length, messagesBeforeEmailNoteUpdate + 1);
+  assert.match(decodeQuotedPrintable(smtp.messages.at(-1)), /Subject: Notitie bijgewerkt: E-mailnotitie/);
+  assert.match(decodeQuotedPrintable(smtp.messages.at(-1)), /Bericht bij belangrijk maken/);
+  const updateImportantNoteData = structuredClone(updatedEmailNote.json.data);
+  updateImportantNoteData.notes.find(note => note.id === 'email-note').description = 'Bericht bij wijzigen';
+  const messagesBeforeImportantNoteUpdate = smtp.messages.length;
+  const updatedImportantNote = await request('/api/state', {
+    method: 'PUT', cookie: first.cookie,
+    body: { data: updateImportantNoteData, revision: updatedEmailNote.json.revision }
+  });
+  assert.equal(updatedImportantNote.status, 200);
+  assert.equal(smtp.messages.length, messagesBeforeImportantNoteUpdate + 1);
+  assert.match(decodeQuotedPrintable(smtp.messages.at(-1)), /Bericht bij wijzigen/);
+  await request('/api/preferences', {
+    method: 'PUT', cookie: first.cookie,
+    body: { colorPalette: 'lavender', notificationImportantNotes: false }
+  });
+  const updateWithNotesDisabled = structuredClone(updatedImportantNote.json.data);
+  updateWithNotesDisabled.notes.find(note => note.id === 'email-note').description = 'Niet mailen';
+  const messagesBeforeNotesDisabled = smtp.messages.length;
+  const updatedWithNotesDisabled = await request('/api/state', {
+    method: 'PUT', cookie: first.cookie,
+    body: { data: updateWithNotesDisabled, revision: updatedImportantNote.json.revision }
+  });
+  assert.equal(updatedWithNotesDisabled.status, 200);
+  assert.equal(smtp.messages.length, messagesBeforeNotesDisabled);
+  await request('/api/preferences', {
+    method: 'PUT', cookie: first.cookie,
+    body: { colorPalette: 'lavender', notificationImportantNotes: true }
+  });
+  const archiveEmailNoteData = structuredClone(updatedWithNotesDisabled.json.data);
+  const emailNoteToArchive = archiveEmailNoteData.notes.find(note => note.id === 'email-note');
+  emailNoteToArchive.archived = true;
+  emailNoteToArchive.description = 'Gewijzigd in het archief';
+  const messagesBeforeArchivingEmailNote = smtp.messages.length;
+  const archivedEmailNote = await request('/api/state', {
+    method: 'PUT', cookie: first.cookie,
+    body: { data: archiveEmailNoteData, revision: updatedWithNotesDisabled.json.revision }
+  });
+  assert.equal(archivedEmailNote.status, 200);
+  assert.equal(smtp.messages.length, messagesBeforeArchivingEmailNote);
+  assert.equal(Object.hasOwn(archivedEmailNote.json.data.notes.find(note => note.id === 'email-note'), 'emailNotifications'), false);
   assert.deepEqual((await request('/api/state', { cookie: second.cookie })).json.data.groceries, []);
   const invitation = await request('/api/invitations', {
     method: 'POST', cookie: first.cookie, body: { email: emails[2], role: 'parent', memberId: 'member-3' }
@@ -936,7 +1022,8 @@ test(`accounts en opslag op ${basePath || '/'}`, { skip: !configured, timeout: 3
   assert.equal(login.status, 200);
   assert.deepEqual((await request('/api/preferences', { cookie: login.cookie })).json, {
     colorPalette: 'lavender', textSize: 'larger', largeText: true,
-    notificationImportant: true, notificationRegular: false, notificationLateTasks: false
+    notificationImportant: true, notificationRegular: false, notificationLateTasks: false,
+    notificationImportantNotes: true
   });
   assert.deepEqual((await request('/api/state', { cookie: login.cookie })).json.data.groceries, invitedChanged.groceries);
   assert.equal((await request('/api/logout', { method: 'POST', cookie: login.cookie })).status, 200);

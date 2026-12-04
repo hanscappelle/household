@@ -65,6 +65,7 @@ test('session and speech settings render in a separate panel after display and t
       notificationImportant: true,
       notificationRegular: false,
       notificationLateTasks: false,
+      notificationImportantNotes: true,
       notificationRecipients: [],
       householdInfo: { members: [] },
       escapeHtml: value => String(value)
@@ -77,6 +78,8 @@ test('session and speech settings render in a separate panel after display and t
   assert.ok(parentSettings.indexOf('Teksten personaliseren') < parentSettings.indexOf('Sessie en spraak'));
   assert.match(parentSettings, /name="speakButtonsForAdults"/);
   assert.match(parentSettings, /name="notificationLateTasks"/);
+  assert.match(parentSettings, /name="notificationImportantNotes"/);
+  assert.match(parentSettings, /name="notificationImportantNotes" checked/);
   assert.doesNotMatch(parentSettings, /Sessie-instellingen opslaan/);
   const childSettings = renderForRole('child');
   assert.match(childSettings, /name="sharedAccount"/);

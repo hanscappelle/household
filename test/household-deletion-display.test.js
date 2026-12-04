@@ -19,6 +19,7 @@ function render({ canDelete, child = false, demo = false }) {
     notificationImportant: false,
     notificationRegular: false,
     notificationLateTasks: false,
+    notificationImportantNotes: true,
     sharedAccount: false,
     COLOR_PALETTES: [],
     CUSTOM_TEXT_LIMITS: {},

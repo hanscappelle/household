@@ -232,9 +232,50 @@ async function sendHouseholdNotifications(householdId, importantItems, regularIt
         console.error(`Boodschappenmelding versturen naar account ${user.id} mislukt:`, error);
       }
     }
+
     return failed;
   } catch (error) {
     console.error('Boodschappenmeldingen versturen mislukt:', error);
+    return true;
+  }
+}
+
+async function sendNoteNotifications(householdId, notes) {
+  const importantNotes = notes.filter(note => note.important === true && !note.archived);
+  if (!importantNotes.length) return false;
+  try {
+    const [users] = await pool.execute(
+      'SELECT users.id, users.email, users.notification_important_notes, household_memberships.role AS household_role, households.notification_recipient_ids FROM household_memberships JOIN users ON users.id = household_memberships.user_id JOIN households ON households.id = household_memberships.household_id WHERE household_memberships.household_id = ? AND users.email_verified = 1',
+      [householdId]
+    );
+    const recipientIds = users[0]?.notification_recipient_ids == null
+      ? new Set(users.filter(user => user.household_role !== 'child').map(user => String(user.id)))
+      : new Set(JSON.parse(users[0].notification_recipient_ids));
+    const recipients = users.filter(user =>
+      recipientIds.has(String(user.id)) && user.notification_important_notes);
+    if (!recipients.length) return false;
+    const mailer = getMailTransport();
+    let failed = false;
+    for (const note of importantNotes) {
+      const eventLabel = note.created ? 'Nieuwe notitie' : 'Notitie bijgewerkt';
+      for (const user of recipients) {
+        try {
+          await mailer.sendMail({
+            from: process.env.SMTP_FROM,
+            to: user.email,
+            subject: `${eventLabel}: ${note.title}`,
+            text: `${eventLabel}:\n\n${note.title}\n\n${note.description}\n`,
+            html: `<p>${eventLabel}:</p><h2>${escapeEmailHtml(note.title)}</h2><p>${escapeEmailHtml(note.description).replace(/\n/g, '<br>')}</p>`
+          });
+        } catch (error) {
+          failed = true;
+          console.error(`Notitiemail versturen naar account ${user.id} mislukt:`, error);
+        }
+      }
+    }
+    return failed;
+  } catch (error) {
+    console.error('Notitiemails versturen mislukt:', error);
     return true;
   }
 }
@@ -456,7 +497,7 @@ router.post('/api/email-verifications/complete', authLimit, async (req, res) => 
 });
 
 router.get('/api/preferences', authenticate, async (req, res) => {
-  const [rows] = await pool.execute('SELECT color_palette, large_text, notification_important, notification_regular, notification_late_tasks FROM users WHERE id = ?', [req.user.id]);
+  const [rows] = await pool.execute('SELECT color_palette, large_text, notification_important, notification_regular, notification_late_tasks, notification_important_notes FROM users WHERE id = ?', [req.user.id]);
   const textSize = ['normal', 'large', 'larger'][rows[0].large_text] || 'normal';
   res.json({
     colorPalette: rows[0].color_palette,
@@ -464,7 +505,8 @@ router.get('/api/preferences', authenticate, async (req, res) => {
     largeText: textSize !== 'normal',
     notificationImportant: Boolean(rows[0].notification_important),
     notificationRegular: Boolean(rows[0].notification_regular),
-    notificationLateTasks: Boolean(rows[0].notification_late_tasks)
+    notificationLateTasks: Boolean(rows[0].notification_late_tasks),
+    notificationImportantNotes: Boolean(rows[0].notification_important_notes)
   });
 });
 
@@ -475,12 +517,14 @@ router.put('/api/preferences', authenticate, async (req, res) => {
   const notificationImportant = req.body?.notificationImportant;
   const notificationRegular = req.body?.notificationRegular;
   const notificationLateTasks = req.body?.notificationLateTasks;
+  const notificationImportantNotes = req.body?.notificationImportantNotes;
   if (!colorPalettes.has(colorPalette) ||
       (largeText !== undefined && typeof largeText !== 'boolean') ||
       (textSize !== undefined && !['normal', 'large', 'larger'].includes(textSize)) ||
       (notificationImportant !== undefined && typeof notificationImportant !== 'boolean') ||
       (notificationRegular !== undefined && typeof notificationRegular !== 'boolean') ||
       (notificationLateTasks !== undefined && typeof notificationLateTasks !== 'boolean') ||
+      (notificationImportantNotes !== undefined && typeof notificationImportantNotes !== 'boolean') ||
       (req.user.household_role === 'child' && notificationLateTasks === true)) {
     return res.status(400).json({ error: 'Kies geldige weergavevoorkeuren.' });
   }
@@ -489,17 +533,18 @@ router.put('/api/preferences', authenticate, async (req, res) => {
   }
   const textSizeValue = textSize === undefined ? (largeText === undefined ? null : Number(largeText)) : ['normal', 'large', 'larger'].indexOf(textSize);
   await pool.execute(
-    'UPDATE users SET color_palette = ?, large_text = COALESCE(?, large_text), notification_important = COALESCE(?, notification_important), notification_regular = COALESCE(?, notification_regular), notification_late_tasks = COALESCE(?, notification_late_tasks) WHERE id = ?',
+    'UPDATE users SET color_palette = ?, large_text = COALESCE(?, large_text), notification_important = COALESCE(?, notification_important), notification_regular = COALESCE(?, notification_regular), notification_late_tasks = COALESCE(?, notification_late_tasks), notification_important_notes = COALESCE(?, notification_important_notes) WHERE id = ?',
     [
       colorPalette,
       textSizeValue,
       notificationImportant === undefined ? null : Number(notificationImportant),
       notificationRegular === undefined ? null : Number(notificationRegular),
       notificationLateTasks === undefined ? null : Number(notificationLateTasks),
+      notificationImportantNotes === undefined ? null : Number(notificationImportantNotes),
       req.user.id
     ]
   );
-  const [rows] = await pool.execute('SELECT large_text, notification_important, notification_regular, notification_late_tasks FROM users WHERE id = ?', [req.user.id]);
+  const [rows] = await pool.execute('SELECT large_text, notification_important, notification_regular, notification_late_tasks, notification_important_notes FROM users WHERE id = ?', [req.user.id]);
   const savedTextSize = ['normal', 'large', 'larger'][rows[0].large_text] || 'normal';
   res.json({
     colorPalette,
@@ -507,7 +552,8 @@ router.put('/api/preferences', authenticate, async (req, res) => {
     largeText: savedTextSize !== 'normal',
     notificationImportant: Boolean(rows[0].notification_important),
     notificationRegular: Boolean(rows[0].notification_regular),
-    notificationLateTasks: Boolean(rows[0].notification_late_tasks)
+    notificationLateTasks: Boolean(rows[0].notification_late_tasks),
+    notificationImportantNotes: Boolean(rows[0].notification_important_notes)
   });
 });
 
@@ -1394,15 +1440,26 @@ router.put('/api/state', authenticate, async (req, res) => {
     typeof member.email === 'string' && member.email.toLowerCase() === req.user.email.toLowerCase())?.id;
   const previousById = new Map(previousNotes.map(note => [note.id, note]));
   const notes = submittedNotes.map(note => {
+    const noteData = { ...note };
+    delete noteData.emailNotifications;
     const previous = previousById.get(note.id);
-    if (!previous) return { ...note, important: note.important === true, author, authorUserId: req.user.id, archived: false, editedBy: '', editedByUserId: '', editedAt: '' };
+    if (!previous) return {
+      ...noteData,
+      important: note.important === true,
+      author,
+      authorUserId: req.user.id,
+      archived: false,
+      editedBy: '',
+      editedByUserId: '',
+      editedAt: ''
+    };
     const important = note.important === undefined ? previous.important === true : note.important;
     const changed = note.title !== previous.title || note.description !== previous.description || important !== (previous.important === true);
     const editorIsAuthor = previous.authorUserId != null
       ? String(previous.authorUserId) === String(req.user.id)
       : author === previous.author;
     return {
-      ...note,
+      ...noteData,
       important,
       author: previous.author,
       authorUserId: previous.authorUserId,
@@ -1410,6 +1467,13 @@ router.put('/api/state', authenticate, async (req, res) => {
       editedByUserId: changed ? (editorIsAuthor ? '' : req.user.id) : previous.editedByUserId || '',
       editedAt: changed ? (editorIsAuthor ? '' : new Date().toISOString()) : previous.editedAt || ''
     };
+  });
+  const noteNotifications = notes.flatMap(note => {
+    if (note.archived || !note.important) return [];
+    const previous = previousById.get(note.id);
+    const changed = !previous || note.title !== previous.title || note.description !== previous.description ||
+      note.important !== (previous.important === true);
+    return changed ? [{ ...note, created: !previous }] : [];
   });
   const createdAt = new Date().toISOString().slice(0, 10);
   let invalidCompletionActor = false;
@@ -1469,7 +1533,8 @@ router.put('/api/state', authenticate, async (req, res) => {
     lateTaskCompletions,
     data.groceries.filter(item => !item.done)
   );
-  res.json({ revision: revision + 1, data: nextData, notificationWarning });
+  const noteNotificationWarning = await sendNoteNotifications(req.user.household_id, noteNotifications);
+  res.json({ revision: revision + 1, data: nextData, notificationWarning: notificationWarning || noteNotificationWarning });
 });
 
 for (const file of ['index.html', 'style.css', 'seed.js', 'task-scheduling.js', 'state-merge.js', 'app.js']) {
@@ -1495,6 +1560,7 @@ async function start() {
     notification_important TINYINT(1) NOT NULL DEFAULT 1,
     notification_regular TINYINT(1) NOT NULL DEFAULT 0,
     notification_late_tasks TINYINT(1) NOT NULL DEFAULT 0,
+    notification_important_notes TINYINT(1) NOT NULL DEFAULT 1,
     email_verified TINYINT(1) NOT NULL DEFAULT 1
   ) ENGINE=InnoDB`);
   const [userColumns] = await pool.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'");
@@ -1512,6 +1578,9 @@ async function start() {
   }
   if (!userColumns.some(column => column.COLUMN_NAME === 'notification_late_tasks')) {
     await pool.query('ALTER TABLE users ADD COLUMN notification_late_tasks TINYINT(1) NOT NULL DEFAULT 0');
+  }
+  if (!userColumns.some(column => column.COLUMN_NAME === 'notification_important_notes')) {
+    await pool.query('ALTER TABLE users ADD COLUMN notification_important_notes TINYINT(1) NOT NULL DEFAULT 1');
   }
   if (!userColumns.some(column => column.COLUMN_NAME === 'email_verified')) {
     await pool.query('ALTER TABLE users ADD COLUMN email_verified TINYINT(1) NOT NULL DEFAULT 1');
