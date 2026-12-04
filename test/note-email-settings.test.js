@@ -7,6 +7,7 @@ const vm = require('node:vm');
 
 const app = readFileSync(require.resolve('../app'), 'utf8');
 const server = readFileSync(require.resolve('../server'), 'utf8');
+const styles = readFileSync(require.resolve('../style.css'), 'utf8');
 
 test('note email notifications use household recipients and escape note content', async () => {
   const sent = [];
@@ -54,7 +55,7 @@ test('active note actions no longer show an individual email setting', () => {
     linkifyNoteDescription: value => value,
     state: {
       notes: [
-        { id: 'active', title: 'Actief', description: 'Tekst', author: 'Ouder', archived: false },
+        { id: 'active', title: 'Actief', description: 'Tekst', author: 'Ouder', archived: false, important: true },
         { id: 'archived', title: 'Archief', description: 'Tekst', author: 'Ouder', archived: true }
       ]
     }
@@ -69,6 +70,42 @@ test('active note actions no longer show an individual email setting', () => {
 
   assert.doesNotMatch(active, /toggle-note-email|E-mailupdates/);
   assert.doesNotMatch(archived, /toggle-note-email|E-mailupdates/);
+  assert.match(active, /data-action="toggle-note-expanded" aria-expanded="false" hidden>Meer lezen/);
+  assert.match(active, /class="note-important-mark"[^>]*>!<\/span><span class="note-title">Actief<\/span>/);
+});
+
+test('note cards are square and only show more when the description is clipped', () => {
+  const card = (scrollHeight, clientHeight, expanded = false) => {
+    const button = { hidden: true };
+    return {
+      button,
+      classList: { contains: () => expanded },
+      querySelector: selector => selector === 'p'
+        ? { scrollHeight, clientHeight }
+        : button
+    };
+  };
+  const cards = [
+    card(140, 100),
+    card(100, 100),
+    card(180, 90, true)
+  ];
+  const context = vm.createContext({
+    document: { querySelectorAll: () => cards }
+  });
+  vm.runInContext(
+    app.slice(app.indexOf('function updateNoteReadMoreVisibility('), app.indexOf('function closeNoteMenus(')),
+    context
+  );
+  context.updateNoteReadMoreVisibility();
+
+  assert.equal(cards[0].button.hidden, false);
+  assert.equal(cards[1].button.hidden, true);
+  assert.match(styles, /\.note-card\{[^}]*aspect-ratio:1\/1/);
+  assert.match(styles, /\.note-card\.expanded\{[^}]*aspect-ratio:auto/);
+  assert.match(styles, /\.note-card>small\{margin-top:auto;line-height:1\.4\}/);
+  assert.match(styles, /\.note-card-heading h3\{display:flex;[^}]*gap:7px/);
+  assert.match(styles, /\.note-card-heading \.note-title\{display:-webkit-box;[^}]*-webkit-line-clamp:2/);
 });
 
 test('new note form has no individual email setting', () => {

@@ -1150,7 +1150,7 @@ function renderNoteCards(notes, type) {
     const actions = type === 'active'
       ? `<button type="button" data-action="edit-note" data-id="${noteId}">Bewerken</button><button type="button" data-action="archive-note" data-id="${noteId}">Archiveren</button>`
       : `<button type="button" data-action="restore-note" data-id="${noteId}">Herstellen</button><button type="button" data-action="delete-note" data-id="${noteId}">Definitief verwijderen</button>`;
-    return `<article class="note-card ${note.important ? 'important-note' : ''}"><div class="note-card-heading"><h3>${note.important ? '<span class="note-important-mark" aria-label="Belangrijke notitie" title="Belangrijke notitie">!</span>' : ''}${escapeHtml(note.title)}</h3><div class="note-card-actions">${type === 'active' ? speakButton('speak-note', note.id, note.title, 'Notitie voorlezen') : ''}${isChild() ? '' : `<div class="note-menu-wrap"><button type="button" class="note-menu-trigger" data-action="toggle-note-menu" aria-label="Acties voor ${escapeHtml(note.title)}" aria-expanded="false">⋯</button><div class="note-actions-menu" hidden>${actions}</div></div>`}</div></div><p>${linkifyNoteDescription(note.description)}</p><small>Door ${escapeHtml(note.author)}${note.editedBy ? ` · Bewerkt door ${escapeHtml(note.editedBy)}${note.editedAt ? ` op ${escapeHtml(new Date(note.editedAt).toLocaleString('nl-BE'))}` : ''}` : ''}</small></article>`;
+    return `<article class="note-card ${note.important ? 'important-note' : ''}"><div class="note-card-heading"><h3>${note.important ? '<span class="note-important-mark" aria-label="Belangrijke notitie" title="Belangrijke notitie">!</span>' : ''}<span class="note-title">${escapeHtml(note.title)}</span></h3><div class="note-card-actions">${type === 'active' ? speakButton('speak-note', note.id, note.title, 'Notitie voorlezen') : ''}${isChild() ? '' : `<div class="note-menu-wrap"><button type="button" class="note-menu-trigger" data-action="toggle-note-menu" aria-label="Acties voor ${escapeHtml(note.title)}" aria-expanded="false">⋯</button><div class="note-actions-menu" hidden>${actions}</div></div>`}</div></div><p>${linkifyNoteDescription(note.description)}</p><button type="button" class="note-read-more" data-action="toggle-note-expanded" aria-expanded="false" hidden>Meer lezen</button><small>Door ${escapeHtml(note.author)}${note.editedBy ? ` · Bewerkt door ${escapeHtml(note.editedBy)}${note.editedAt ? ` op ${escapeHtml(new Date(note.editedAt).toLocaleString('nl-BE'))}` : ''}` : ''}</small></article>`;
   }).join('');
 }
 
@@ -1158,6 +1158,15 @@ function renderNoteArchive() {
   const archived = state.notes.filter(note => note.archived);
   return `<div class="page-heading"><div><h1>Notitiearchief</h1><p>${isChild() ? 'Bekijk gearchiveerde notities.' : 'Herstel een gearchiveerde notitie of verwijder die definitief.'}</p></div><a class="button secondary" href="#overzicht">Terug naar overzicht</a></div>
     <div class="panel notes-panel"><div class="note-list">${renderNoteCards(archived, 'archived')}</div></div>`;
+}
+
+function updateNoteReadMoreVisibility() {
+  document.querySelectorAll('.note-card').forEach(card => {
+    if (card.classList.contains('expanded')) return;
+    const description = card.querySelector('p');
+    const button = card.querySelector('.note-read-more');
+    if (description && button) button.hidden = description.scrollHeight <= description.clientHeight + 1;
+  });
 }
 
 function closeNoteMenus() {
@@ -1646,6 +1655,7 @@ function render() {
   document.querySelector('#breadcrumb-current').textContent = view === 'gezin' ? 'ONS GEZIN' : view === 'statistieken' ? 'ONS GEZIN / STATISTIEKEN' : view === 'taken' ? 'ALLE TAKEN' : view === 'afspraken' ? 'AFSPRAKEN' : view === 'instellingen' ? 'INSTELLINGEN' : view === 'help' ? 'HELP' : view === 'boodschappen' ? 'BOODSCHAPPEN' : view === 'kookinspiratie' ? 'KOOKINSPIRATIE' : view === 'notitiearchief' ? 'NOTITIEARCHIEF' : 'OVERZICHT';
   document.querySelector('#nav-count').textContent = state.tasks.length;
   document.querySelector('#today-label').textContent = formatDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long' });
+  updateNoteReadMoreVisibility();
 }
 
 function validBackupDate(value) {
@@ -2258,6 +2268,14 @@ document.addEventListener('click', async event => {
   }
   const action = button.dataset.action;
   if (isChild() && ['new-task', 'edit-task', 'new-appointment', 'edit-appointment', 'edit-appointment-occurrence', 'edit-appointment-series', 'new-member', 'edit-member', 'export-backup', 'import-backup', 'reset-customization', 'toggle-grocery-urgent', 'delete-grocery', 'delete-meal-idea', 'edit-note', 'archive-note', 'restore-note', 'delete-note'].includes(action)) return;
+  if (action === 'toggle-note-expanded') {
+    const card = button.closest('.note-card');
+    const expanded = card.classList.toggle('expanded');
+    button.textContent = expanded ? 'Minder lezen' : 'Meer lezen';
+    button.setAttribute('aria-expanded', String(expanded));
+    if (!expanded) updateNoteReadMoreVisibility();
+    return;
+  }
   if (action === 'toggle-note-menu') {
     const shouldOpen = button.getAttribute('aria-expanded') !== 'true';
     closeNoteMenus();
